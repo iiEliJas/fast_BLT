@@ -542,6 +542,19 @@ int main(int argc, char **argv) {
         fprintf(stderr, "train_blt_d: --dtype fp16 requires a device with compute capability >= 7.0\n");
         return 1;
     }
+    if (a.flash_attn) {
+        if (!a.use_cuda) {
+            fprintf(stderr, "train_blt_d: --flash-attn requires --backend cuda (the CPU attention core "
+                            "materializes the score matrix)\n");
+            return 1;
+        }
+        // attention.c reads this once per head; setting it here keeps the flag
+        // and the environment override on the same switch.
+        if (blt_set_env("BLT_FLASH_ATTN", "1") != 0) {
+            fprintf(stderr, "train_blt_d: cannot set BLT_FLASH_ATTN\n");
+            return 1;
+        }
+    }
     const blt_backend dev = a.use_cuda ? BLT_BACKEND_CUDA : BLT_BACKEND_CPU;
     // Resolve reference peaks once at startup: explicit flags win, then the
     // table entry for the running card, then the run's math dtype column.
@@ -582,7 +595,8 @@ int main(int argc, char **argv) {
     if (a.use_cuda && a.cuda_scratch_mb > 0) blt_cuda_set_scratch_size(a.cuda_scratch_mb * 1024ULL * 1024);
 #endif
 
-    blt_arena *model_arena = blt_arena_create(a.use_cuda ? 1024ULL * 1024 * 1024 : 64 * 1024 * 1024, dev);
+    const size_t model_mb = a.model_mb ? a.model_mb : (a.use_cuda ? 1024 : 64);
+    blt_arena *model_arena = blt_arena_create(model_mb * 1024ULL * 1024, dev);
     // Activation and segmentation arenas scale with the window. At the original
     // 512-byte window these are exactly the old constants, so that path is
     // unchanged; a 2048 window needs roughly 4x the scratch and segmentation
@@ -959,7 +973,6 @@ int main(int argc, char **argv) {
     double last_loss = 0.0;
 
     double best_metric_value = (a.best_metric == 0) ? INFINITY : -INFINITY;
-    size_t best_step = 0;
 
     double report_t0 = blt_time_sec();
     size_t report_step0 = a.start_step;
@@ -1411,7 +1424,6 @@ int main(int argc, char **argv) {
                                                                             : (metric > best_metric_value));
                         if (improved) {
                             best_metric_value = metric;
-                            best_step = step + 1;
                             char path_buf[4096];
                             blt_format_save_path(path_buf, sizeof(path_buf), a.save_best_path, step + 1);
                             char meta_buf[4096];
@@ -1526,7 +1538,6 @@ int main(int argc, char **argv) {
                 valid && ((a.best_metric == 0) ? (metric < best_metric_value) : (metric > best_metric_value));
             if (improved) {
                 best_metric_value = metric;
-                best_step = end_step;
                 char path_buf[4096];
                 blt_format_save_path(path_buf, sizeof(path_buf), a.save_best_path, end_step);
                 char meta_buf[4096];

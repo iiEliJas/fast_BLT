@@ -10,6 +10,7 @@
 #define BLT_PLATFORM_H
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
@@ -105,6 +106,16 @@ static inline int blt_atomic_end(FILE *f, const char *tmp, const char *path) {
     }
     if (!ok) remove(tmp);
     return ok ? 0 : -1;
+}
+
+// Set an environment variable for the current process. Used to hand one-shot
+// run flags to code that reads its configuration from the environment.
+static inline int blt_set_env(const char *name, const char *value) {
+#ifdef _WIN32
+    return _putenv_s(name, value) == 0 ? 0 : -1;
+#else
+    return setenv(name, value, 1) == 0 ? 0 : -1;
+#endif
 }
 
 #endif // BLT_PLATFORM_H
