@@ -37,7 +37,7 @@ full workflow, see [docs/RESEARCH_GUIDE.md](docs/RESEARCH_GUIDE.md).
 | 6 | Compute-optimal scaling dial | Training | Open |
 | 7 | Document-aware data pipeline | Data | Partial (mask + manifest, PR #95; sharding/streaming remain) |
 | 8 | Batched inference and KV cache | Inference | Partial (storage + helper, PRs #69/#70) |
-| 9 | Checkpoint ergonomics | Checkpoints | Partial (`--save-dir`/`--resume`, atomic writes, pointers; metadata/migration pending) |
+| 9 | Checkpoint ergonomics | Checkpoints | Done (PR #111: `--save-dir`/`--resume`, atomic writes, metadata v2 with dataloader/loop state, `config_version` migration) |
 | 10 | Byte-level SFT and chat | Post-training | Open |
 | 11 | Sandboxed tool execution | Post-training | Open |
 | 12 | RL / GRPO | Post-training | Open |
@@ -857,7 +857,7 @@ the batch together (`nanochat/engine.py`).
 
 ## 9. Checkpoint ergonomics
 
-- **Status:** Partial (PR #98: `--save-dir`/`--resume`, atomic writes, latest/best pointers, `model_info` counts; richer metadata and config migration pending)
+- **Status:** Done (PR #98: `--save-dir`/`--resume`, atomic writes, latest/best pointers, `model_info` counts; PR #111: metadata v2 with dataloader/loop state and `config_version` migration. Git-commit/package-version stamping and per-rank shards remain out of scope)
 - **Area:** Checkpoints
 - **Depends on:** nothing
 
@@ -878,8 +878,12 @@ last/largest checkpoint, stores dataloader and loop state, and patches old confi
 - `csrc/train_optim.c` writes and reads the FBOP optimizer state.
 - `blt_format_save_path` substitutes the first `%d` in a path.
 - `--save-weights`, `--save-optim`, `--load-weights`, and `--load-optim` are explicit.
-- The trainer does not persist best metric/step, dataloader state, or loop state.
-- There is no `model_info` command.
+- `--save-dir`/`--resume` write pointer files and restore weights plus AdamW state atomically.
+- Metadata records the best metric/step, `grad_accum`, the LR schedule, bytes consumed,
+  the wall-clock start and a `dataloader` block; `config_version` and
+  `migrate_metadata` handle older files.
+- `python -m fblt.model_info` prints metadata, tensor summary and parameter counts without
+  loading the payloads.
 
 ### Implementation
 

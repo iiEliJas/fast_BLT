@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import struct
@@ -5,11 +6,14 @@ import struct
 import pytest
 
 from fblt._checkpoint import (
+    CONFIG_DEFAULTS,
+    CURRENT_CONFIG_VERSION,
     atomic_write,
     best_checkpoint,
     checkpoint_metadata,
     checkpoint_step,
     latest_checkpoint,
+    migrate_metadata,
     model_info,
     read_meta,
     resume_checkpoint,
@@ -149,6 +153,7 @@ def test_checkpoint_step_sources(tmp_path):
 def test_read_meta_version_1_returns_none(tmp_path):
     v1 = make_ckpt(tmp_path / "v1.fblt", version=1)
     assert read_meta(v1) is None
+    assert read_meta(v1, migrate=True) is None
     assert checkpoint_metadata(v1)["format_version"] == 1
 
 
@@ -194,3 +199,87 @@ def test_model_info_truncated_payload(tmp_path):
 def test_resume_unknown_mode(tmp_path):
     with pytest.raises(ValueError, match="unknown resume mode"):
         resume_checkpoint(str(tmp_path), "maybe")
+
+
+def test_migrate_metadata_fills_documented_defaults():
+    old = {"format": "fblt-checkpoint", "format_version": 2, "config": {"embed": 8}}
+    migrated, report = migrate_metadata(old)
+    assert report["from_version"] == 0
+    assert report["to_version"] == CURRENT_CONFIG_VERSION
+    assert sorted(report["assumed"]) == sorted(CONFIG_DEFAULTS)
+    assert report["conflicts"] == []
+    assert migrated["config"]["config_version"] == CURRENT_CONFIG_VERSION
+    for key, value in CONFIG_DEFAULTS.items():
+        assert migrated["config"][key] == value
+    assert migrated["config"]["embed"] == 8
+
+
+def test_migrate_metadata_current_is_noop():
+    current = {
+        "config": {"config_version": CURRENT_CONFIG_VERSION, "embed": 8, **CONFIG_DEFAULTS},
+        "training": {"step": 4},
+    }
+    migrated, report = migrate_metadata(current)
+    assert report["from_version"] == CURRENT_CONFIG_VERSION
+    assert report["assumed"] == []
+    assert report["conflicts"] == []
+    assert migrated == current
+
+
+def test_migrate_metadata_rejects_future_version():
+    future = {"config": {"config_version": CURRENT_CONFIG_VERSION + 1}}
+    with pytest.raises(ValueError, match="newer than this reader supports"):
+        migrate_metadata(future)
+
+
+def test_migrate_metadata_reports_conflicts():
+    split = {"embed": 8, "config": {"embed": 16, **CONFIG_DEFAULTS}}
+    migrated, report = migrate_metadata(split)
+    assert report["conflicts"] == ["embed"]
+    assert migrated["config"]["embed"] == 16
+
+
+def test_migrate_metadata_does_not_mutate():
+    original = {"config": {"embed": 8}}
+    before = copy.deepcopy(original)
+    migrate_metadata(original)
+    assert original == before
+
+
+def test_model_info_exposes_loop_state(tmp_path):
+    doc = meta(3)
+    doc["config"] = {"config_version": CURRENT_CONFIG_VERSION, "embed": 8, **CONFIG_DEFAULTS}
+    doc["training"].update(
+        {
+            "grad_accum": 2,
+            "tokens_consumed": 192,
+            "dataloader": {"num_windows": 10, "window": 48, "epoch": 0, "window_index": 6},
+        }
+    )
+    info = model_info(make_ckpt(tmp_path / "step_000003.fblt", doc))
+    assert info["config_version"] == CURRENT_CONFIG_VERSION
+    assert info["tokens_consumed"] == 192
+    assert info["dataloader"]["window_index"] == 6
+    assert info["migration"]["assumed"] == []
+    assert info["meta"]["training"]["grad_accum"] == 2
+
+
+def test_checkpoint_metadata_missing_loop_state_is_none(tmp_path):
+    path = make_ckpt(tmp_path / "v1.fblt", version=1)
+    info = checkpoint_metadata(path)
+    assert info["config_version"] is None
+    assert info["tokens_consumed"] is None
+    assert info["epoch"] is None
+    assert info["window_index"] is None
+    assert info["num_windows"] is None
+
+
+def test_migrate_metadata_adopts_legacy_top_level_keys():
+    old = {"window": 128, "block_size": 16, "config": {"embed": 8}}
+    migrated, report = migrate_metadata(old)
+    assert migrated["config"]["window"] == 128
+    assert migrated["config"]["block_size"] == 16
+    assert "window" not in report["assumed"]
+    assert "block_size" not in report["assumed"]
+    assert sorted(report["assumed"]) == ["cross_attn", "d0_mode", "diffusion"]
+    assert report["conflicts"] == []

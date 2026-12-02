@@ -15,6 +15,7 @@ The container is the one written by ``blt_model_save_ex`` in
         f32     payload, prod(dims) values
 """
 
+import copy
 import glob
 import json
 import os
@@ -31,6 +32,34 @@ _DIM_BYTES = struct.calcsize(_DIM_FMT)
 _STEP_RE = re.compile(r"step_(\d+)")
 _METRIC_PREFERENCE = ("causal_bpb", "masked_acc")
 _MAXIMISED_METRICS = frozenset({"masked_acc"})
+
+# Schema version of the metadata "config" object, independent of the container
+# version. Bump this when a key is added or its meaning changes.
+CURRENT_CONFIG_VERSION = 1
+
+# Compiled-in trainer defaults (csrc/train_args.c), used only when an older
+# checkpoint predates a config key. Shape keys (embed, hidden, layer counts)
+# are deliberately absent: guessing them would change tensor shapes.
+CONFIG_DEFAULTS = {
+    "cross_attn": "all",
+    "d0_mode": "learned",
+    "diffusion": 1,
+    "block_size": 4,
+    "window": 48,
+}
+
+# Config keys that used to live at the metadata top level before they moved
+# under "config"; a disagreement between the two is reported, not resolved.
+_LEGACY_CONFIG_KEYS = (
+    "embed",
+    "hidden",
+    "enc_layers",
+    "glob_layers",
+    "dec_layers",
+    "cross_attn",
+    "block_size",
+    "window",
+)
 
 
 def _read_exact(fh, size, what):
@@ -73,13 +102,70 @@ def _read_header(path):
         return _parse_header(fh)
 
 
-def read_meta(path: str) -> typing.Optional[dict]:
+def migrate_metadata(meta: typing.Optional[dict]):
+    """Bring a metadata dict up to ``CURRENT_CONFIG_VERSION``.
+
+    Returns ``(migrated, report)``. ``migrated`` is a deep copy, so the caller's
+    dict is untouched. ``report`` records where the version came from, which
+    defaults had to be assumed, and which legacy top-level keys disagreed with
+    their ``config`` counterpart. A legacy key that is only at the top level is
+    adopted into ``config`` rather than replaced by a default. A file newer than
+    this reader raises instead of guessing.
+    """
+    report = {
+        "from_version": 0,
+        "to_version": CURRENT_CONFIG_VERSION,
+        "assumed": [],
+        "conflicts": [],
+    }
+    if not isinstance(meta, dict):
+        return {}, report
+
+    migrated = copy.deepcopy(meta)
+    config = migrated.get("config")
+    if not isinstance(config, dict):
+        config = {}
+        migrated["config"] = config
+
+    raw_version = config.get("config_version")
+    if isinstance(raw_version, int) and not isinstance(raw_version, bool):
+        report["from_version"] = raw_version
+    if report["from_version"] > CURRENT_CONFIG_VERSION:
+        raise ValueError(
+            f"checkpoint config_version {report['from_version']} is newer than this "
+            f"reader supports ({CURRENT_CONFIG_VERSION}); upgrade fblt"
+        )
+
+    for key in _LEGACY_CONFIG_KEYS:
+        if key not in migrated:
+            continue
+        if key in config:
+            if migrated[key] != config[key]:
+                report["conflicts"].append(key)
+        else:
+            # The file already recorded this value, just in the old place.
+            config[key] = migrated[key]
+
+    for key, default in CONFIG_DEFAULTS.items():
+        if key not in config:
+            config[key] = default
+            report["assumed"].append(key)
+
+    config["config_version"] = CURRENT_CONFIG_VERSION
+    return migrated, report
+
+
+def read_meta(path: str, migrate: bool = False) -> typing.Optional[dict]:
     """Return the metadata dict of a v2 checkpoint, or None for a v1 file.
 
     Raises ValueError for a non-checkpoint (bad magic), a version this reader
-    does not know, or a truncated header/metadata block.
+    does not know, or a truncated header/metadata block. With ``migrate=True``
+    the returned dict has been passed through :func:`migrate_metadata`.
     """
-    return _read_header(path)[1]
+    meta = _read_header(path)[1]
+    if migrate and meta is not None:
+        return migrate_metadata(meta)[0]
+    return meta
 
 
 def _tensor_count(fh):
@@ -176,7 +262,8 @@ def _is_valid_checkpoint(path):
 def checkpoint_metadata(path):
     """Return the normalised metadata of a checkpoint.
 
-    Keys: step, optimizer, seed, best_metric, config, format_version. Missing
+    Keys: step, optimizer, seed, best_metric, config, config_version,
+    tokens_consumed, epoch, window_index, num_windows, format_version. Missing
     values are None. Raises ValueError for files that are not readable
     checkpoints.
     """
@@ -184,6 +271,10 @@ def checkpoint_metadata(path):
     meta = meta if isinstance(meta, dict) else {}
     training = meta.get("training")
     training = training if isinstance(training, dict) else {}
+    config = meta.get("config")
+    config = config if isinstance(config, dict) else {}
+    dataloader = training.get("dataloader")
+    dataloader = dataloader if isinstance(dataloader, dict) else {}
     fmt = meta.get("format_version")
     return {
         "step": training.get("step"),
@@ -191,6 +282,11 @@ def checkpoint_metadata(path):
         "seed": training.get("seed"),
         "best_metric": training.get("best_metric"),
         "config": meta.get("config"),
+        "config_version": config.get("config_version"),
+        "tokens_consumed": training.get("tokens_consumed"),
+        "epoch": dataloader.get("epoch"),
+        "window_index": dataloader.get("window_index"),
+        "num_windows": dataloader.get("num_windows"),
         "format_version": version if fmt is None else fmt,
     }
 
@@ -347,6 +443,10 @@ def model_info(path):
     size = os.path.getsize(path)
     _, meta, tensor_count, param_count = _walk(path)
     metadata = checkpoint_metadata(path)
+    _, migration = migrate_metadata(meta)
+    training = meta.get("training") if isinstance(meta, dict) else None
+    training = training if isinstance(training, dict) else {}
+    dataloader = training.get("dataloader")
     return {
         "path": path,
         "size_bytes": size,
@@ -355,4 +455,8 @@ def model_info(path):
         "param_count": param_count,
         "step": metadata["step"],
         "best_metric": metadata["best_metric"],
+        "config_version": metadata["config_version"],
+        "tokens_consumed": metadata["tokens_consumed"],
+        "dataloader": dataloader if isinstance(dataloader, dict) else None,
+        "migration": migration,
     }

@@ -79,6 +79,13 @@ be a minor version.
   truncated, v1 or metadata-inconsistent checkpoint. `python -m fblt.hf_export verify`
   performs a real round-trip. This is an interchange format, not a `transformers`
   architecture: `AutoModel` cannot instantiate BLT. See `docs/CHECKPOINTS.md`. (#87, #100)
+- **Checkpoint metadata v2.** Saves record `config.config_version`, `grad_accum`,
+  `lr_schedule`, `base_lr`, `tokens_consumed`, `wall_clock_start` and a `dataloader` block
+  (`num_windows`, `window`, `epoch`, `window_index`). `fblt.model_info` exposes them,
+  `fblt._checkpoint.migrate_metadata` adopts legacy top-level config keys and fills documented
+  defaults for older files, reporting what it assumed, and a `--resume` whose window table
+  disagrees with the current corpus or `--window` warns instead of silently reusing a stale
+  `window_index`. See `docs/CHECKPOINTS.md`. (#111)
 - CI: CUDA syntax check on Ubuntu 24.04, plus the Python CLI, eval and regression tests in the
   `linux-test` job. (#62, #91, #95)
 

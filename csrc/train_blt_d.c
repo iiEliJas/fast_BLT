@@ -19,9 +19,11 @@
 //   --report-every K   print every K steps (default 25)
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "core/platform.h"
 
 #ifdef BLT_WITH_CUDA
@@ -133,26 +135,54 @@ static int blt_step_from_path(const char *path, size_t *step_out) {
     return 1;
 }
 
+// Bounds-checked append for the single-line metadata JSON. Truncation is fatal:
+// a save that silently drops fields would look valid to the Python readers.
+static void meta_append(char *buf, size_t cap, size_t *used, const char *fmt, ...) {
+    if (*used >= cap) BLT_FATAL("train_blt_d: checkpoint metadata buffer overflow");
+    va_list args;
+    va_start(args, fmt);
+    const int n = vsnprintf(buf + *used, cap - *used, fmt, args);
+    va_end(args);
+    if (n < 0 || (size_t)n >= cap - *used) BLT_FATAL("train_blt_d: checkpoint metadata buffer overflow");
+    *used += (size_t)n;
+}
+
+// Run-level state that is not in args_t but belongs in every save: the window
+// table size decides what a stored window_index means, and the wall clock marks
+// when the run started.
+typedef struct {
+    size_t num_windows;
+    unsigned long long wall_clock_start;
+} blt_meta_run;
+
 // Checkpoint metadata shared by the periodic, end-of-run and best saves.
 // best_metric_name is NULL for plain saves; the best saves record the metric
 // that made the file win under training.best_metric, where the Python readers
 // (fblt/_checkpoint.py, fblt/model_info.py) look for it.
-static void blt_build_meta(char *buf, size_t cap, const args_t *a, size_t step, const char *best_metric_name,
-                           double best_value) {
-    const int n =
-        snprintf(buf, cap,
-                 "{\"format\":\"fblt-checkpoint\",\"format_version\":2,\"config\":{\"embed\":%zu,\"hidden\":%zu,"
-                 "\"enc_layers\":%zu,\"glob_layers\":%zu,\"dec_layers\":%zu,\"cross_attn\":\"%s\",\"d0_mode\":\"%s\","
-                 "\"diffusion\":%d,\"block_size\":%zu,\"window\":%zu},\"training\":{\"step\":%zu,\"optimizer\":\"%s\","
-                 "\"seed\":%llu}}",
-                 a->embed, a->hidden, a->enc_layers, a->glob_layers, a->dec_layers, a->cross_last ? "last" : "all",
-                 a->d0_learned ? "learned" : "zeros", a->diffusion, a->block_size, a->window, step,
-                 a->optimizer ? "adamw" : "sgd", (unsigned long long)a->seed);
-    if (best_metric_name == NULL || n <= 0 || (size_t)n + 96 > cap) return;
-    // Replace the close of "training" (second-to-last brace) with the metric
-    // object, leaving the root object close in place.
-    snprintf(buf + n - 2, cap - (size_t)n + 2, ",\"best_metric\":{\"name\":\"%s\",\"value\":%.6f,\"step\":%zu}}}",
-             best_metric_name, best_value, step);
+static void blt_build_meta(char *buf, size_t cap, const args_t *a, const blt_meta_run *run, size_t step,
+                           const char *best_metric_name, double best_value) {
+    const size_t data_step = step * a->grad_accum;
+    const size_t epoch = run->num_windows ? data_step / run->num_windows : 0;
+    const size_t window_index = run->num_windows ? data_step % run->num_windows : 0;
+    const size_t tokens_consumed = data_step * a->window;
+    size_t used = 0;
+    meta_append(buf, cap, &used,
+                "{\"format\":\"fblt-checkpoint\",\"format_version\":2,\"config\":{\"config_version\":1,"
+                "\"embed\":%zu,\"hidden\":%zu,\"enc_layers\":%zu,\"glob_layers\":%zu,\"dec_layers\":%zu,"
+                "\"cross_attn\":\"%s\",\"d0_mode\":\"%s\",\"diffusion\":%d,\"block_size\":%zu,\"window\":%zu},",
+                a->embed, a->hidden, a->enc_layers, a->glob_layers, a->dec_layers, a->cross_last ? "last" : "all",
+                a->d0_learned ? "learned" : "zeros", a->diffusion, a->block_size, a->window);
+    meta_append(buf, cap, &used,
+                "\"training\":{\"step\":%zu,\"optimizer\":\"%s\",\"seed\":%llu,\"grad_accum\":%zu,"
+                "\"lr_schedule\":\"%s\",\"base_lr\":%.6g,\"tokens_consumed\":%zu,\"wall_clock_start\":%llu,"
+                "\"dataloader\":{\"num_windows\":%zu,\"window\":%zu,\"epoch\":%zu,\"window_index\":%zu}}",
+                step, a->optimizer ? "adamw" : "sgd", (unsigned long long)a->seed, a->grad_accum,
+                a->lr_schedule == 1 ? "cosine" : "step", (double)a->lr, tokens_consumed, run->wall_clock_start,
+                run->num_windows, a->window, epoch, window_index);
+    if (best_metric_name != NULL)
+        meta_append(buf, cap, &used, ",\"best_metric\":{\"name\":\"%s\",\"value\":%.6f,\"step\":%zu}", best_metric_name,
+                    best_value, step);
+    meta_append(buf, cap, &used, "}");
 }
 
 // --resume: resolve the latest/best pointer under --save-dir into the ordinary
@@ -223,6 +253,39 @@ static void blt_resolve_resume(args_t *a) {
     } else {
         // The stored AdamW step wins below; nothing to derive.
         printf("[CKPT] continuing at the step stored in %s\n", optim);
+    }
+}
+
+// A stored window_index only maps to the same data when the window table still
+// matches. Resuming against a different corpus or --window silently reshuffles
+// the stream, so say so instead of continuing quietly.
+static void blt_check_resume_dataloader(const args_t *a, size_t num_windows) {
+    if (a->resume_mode == BLT_RESUME_OFF || a->load_path == NULL) return;
+    char meta[4096];
+    if (blt_model_read_meta(a->load_path, meta, sizeof(meta)) <= 0) return;
+
+    const char *nw = strstr(meta, "\"num_windows\":");
+    const char *tc = strstr(meta, "\"tokens_consumed\":");
+    const char *ep = strstr(meta, "\"epoch\":");
+    const char *wi = strstr(meta, "\"window_index\":");
+    if (nw != NULL) {
+        const size_t stored_nw = (size_t)strtoull(nw + 14, NULL, 10);
+        if (stored_nw != num_windows) {
+            size_t stored_window = a->window;
+            const char *dl = strstr(meta, "\"dataloader\":{");
+            const char *wt = dl ? strstr(dl, "\"window\":") : NULL;
+            if (wt != NULL && wt < dl + 96) stored_window = (size_t)strtoull(wt + 9, NULL, 10);
+            fprintf(stderr,
+                    "[CKPT] warning: resumed checkpoint recorded dataloader num_windows=%zu window=%zu, "
+                    "current run has num_windows=%zu window=%zu; window_index-based data order is not comparable\n",
+                    stored_nw, stored_window, num_windows, a->window);
+        }
+    }
+    if (tc != NULL) {
+        const size_t tokens = (size_t)strtoull(tc + 18, NULL, 10);
+        const size_t epoch = ep ? (size_t)strtoull(ep + 8, NULL, 10) : 0;
+        const size_t window_index = wi ? (size_t)strtoull(wi + 15, NULL, 10) : 0;
+        printf("[CKPT] resumed tokens_consumed=%zu (epoch %zu, window_index %zu)\n", tokens, epoch, window_index);
     }
 }
 
@@ -404,6 +467,9 @@ int main(int argc, char **argv) {
         fprintf(stderr, "--grad-accum must be >= 1\n");
         return 1;
     }
+    blt_meta_run meta_run;
+    meta_run.num_windows = 0;
+    meta_run.wall_clock_start = (unsigned long long)time(NULL);
     // --resume resolves to the ordinary --load-weights/--load-optim paths, so
     // do it before anything reads them or derives the step counter.
     blt_resolve_resume(&a);
@@ -859,6 +925,8 @@ int main(int argc, char **argv) {
     }
     size_t num_windows = train_windows.count;
     BLT_REQUIRE(num_windows >= 1, "corpus produced no training windows");
+    meta_run.num_windows = num_windows;
+    blt_check_resume_dataloader(&a, num_windows);
     BLT_REQUIRE(!(a.lr_schedule == 1 && (a.lr_decay || a.lr_decay_count > 0)),
                 "train_blt_d: --lr-schedule cosine cannot be combined with --lr-decay");
     BLT_REQUIRE(a.save_best_path == NULL || a.eval_path != NULL, "train_blt_d: --save-best requires --eval-corpus");
@@ -1284,7 +1352,7 @@ int main(int argc, char **argv) {
             char path_buf[4096];
             blt_format_save_path(path_buf, sizeof(path_buf), a.save_path, step + 1);
             char meta_buf[4096];
-            blt_build_meta(meta_buf, sizeof(meta_buf), &a, step + 1, NULL, 0.0);
+            blt_build_meta(meta_buf, sizeof(meta_buf), &a, &meta_run, step + 1, NULL, 0.0);
             blt_model_save_ex(model, path_buf, meta_buf);
             if (a.save_optim_path && aw) {
                 char opath_buf[4096];
@@ -1347,7 +1415,7 @@ int main(int argc, char **argv) {
                             char path_buf[4096];
                             blt_format_save_path(path_buf, sizeof(path_buf), a.save_best_path, step + 1);
                             char meta_buf[4096];
-                            blt_build_meta(meta_buf, sizeof(meta_buf), &a, step + 1,
+                            blt_build_meta(meta_buf, sizeof(meta_buf), &a, &meta_run, step + 1,
                                            a.best_metric == 0 ? "causal_bpb" : "masked_acc", metric);
                             blt_model_save_ex(model, path_buf, meta_buf);
                             if (a.save_best_optim_path && aw) {
@@ -1381,7 +1449,7 @@ int main(int argc, char **argv) {
         char path_buf[4096];
         blt_format_save_path(path_buf, sizeof(path_buf), a.save_path, end_step);
         char meta_buf[4096];
-        blt_build_meta(meta_buf, sizeof(meta_buf), &a, end_step, NULL, 0.0);
+        blt_build_meta(meta_buf, sizeof(meta_buf), &a, &meta_run, end_step, NULL, 0.0);
         blt_model_save_ex(model, path_buf, meta_buf);
         if (a.save_optim_path && aw) {
             char opath_buf[4096];
@@ -1462,7 +1530,7 @@ int main(int argc, char **argv) {
                 char path_buf[4096];
                 blt_format_save_path(path_buf, sizeof(path_buf), a.save_best_path, end_step);
                 char meta_buf[4096];
-                blt_build_meta(meta_buf, sizeof(meta_buf), &a, end_step,
+                blt_build_meta(meta_buf, sizeof(meta_buf), &a, &meta_run, end_step,
                                a.best_metric == 0 ? "causal_bpb" : "masked_acc", metric);
                 blt_model_save_ex(model, path_buf, meta_buf);
                 if (a.save_best_optim_path && aw) {

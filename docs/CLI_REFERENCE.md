@@ -447,6 +447,13 @@ build/train_blt_d --corpus data/train.bin --steps 500 --save-dir runs/x --save-e
 build/train_blt_d --corpus data/train.bin --steps 500 --save-dir runs/x --resume latest
 ```
 
+Each save also records `grad_accum`, `lr_schedule`, `base_lr`, `tokens_consumed`,
+`wall_clock_start` and a `dataloader` block (`num_windows`, `window`, `epoch`, `window_index`),
+plus `config.config_version` for migration. `--resume` prints the resumed `tokens_consumed` and
+warns on stderr when the current corpus/`--window` builds a different window table than the one
+the save recorded. The schema and the `0 -> 1` migration table are in
+[docs/CHECKPOINTS.md](CHECKPOINTS.md#metadata-schema).
+
 Checkpoint files are written to `<path>.tmp`, flushed, `fsync`ed and renamed, so a killed save
 leaves the previous checkpoint intact. Layout, pointer semantics, metadata fields and limits:
 [docs/CHECKPOINTS.md](CHECKPOINTS.md).
