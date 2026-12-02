@@ -100,11 +100,22 @@ Version 2 containers carry a JSON block. `train_blt_d` writes:
   "format": "fblt-checkpoint",
   "format_version": 2,
   "config": {
+    "config_version": 1,
     "embed": 32, "hidden": 64, "enc_layers": 1, "glob_layers": 1, "dec_layers": 1,
     "cross_attn": "all", "d0_mode": "learned", "diffusion": 1,
     "block_size": 8, "window": 128
   },
-  "training": {"step": 1, "optimizer": "adamw", "seed": 7}
+  "training": {
+    "step": 1,
+    "optimizer": "adamw",
+    "seed": 7,
+    "grad_accum": 1,
+    "lr_schedule": "step",
+    "base_lr": 0.0001,
+    "tokens_consumed": 128,
+    "wall_clock_start": 1764000000,
+    "dataloader": {"num_windows": 13604, "window": 128, "epoch": 0, "window_index": 1}
+  }
 }
 ```
 
@@ -122,9 +133,92 @@ Best saves add what made the file win, inside `training`:
 Version 1 containers (written by older builds) have no metadata block. Loaders accept them;
 readers report `meta: null`.
 
-Not yet recorded: dataloader/RNG state, tokens consumed, wall-clock start, git commit,
-package version, and a `config_version` for migration. A checkpoint from a future container
-version is rejected with a message naming the version rather than being misread.
+### Metadata schema
+
+`format_version` versions the container; `config.config_version` versions the `config`
+object independently, so a new config key does not need a container change.
+
+| Key | Type | Meaning |
+|-----|------|---------|
+| `format` | string | Always `fblt-checkpoint`. |
+| `format_version` | int | Container layout: `2` carries this JSON block. |
+| `config.config_version` | int | Schema version of the `config` object (`1` today). |
+| `config.embed` | int | Model width. |
+| `config.hidden` | int | FFN width. |
+| `config.enc_layers` | int | Local encoder layers. |
+| `config.glob_layers` | int | Global transformer layers. |
+| `config.dec_layers` | int | Local decoder layers. |
+| `config.cross_attn` | `all` \| `last` | Where the decoder cross-attends. |
+| `config.d0_mode` | `learned` \| `zeros` | Initial decoder input for masked positions. |
+| `config.diffusion` | 0 \| 1 | Whether the decoder is trained as a diffusion block. |
+| `config.block_size` | int | Diffusion block size `B` the model was trained with. |
+| `config.window` | int | Clean-sequence length per example. |
+| `training.step` | int | Optimizer steps completed. |
+| `training.optimizer` | `adamw` \| `sgd` | Optimizer the run used. |
+| `training.seed` | int | `--seed`, which also fixes the window order. |
+| `training.grad_accum` | int | Micro-batches per optimizer step. |
+| `training.lr_schedule` | `step` \| `cosine` | Effective LR schedule. |
+| `training.base_lr` | float | `--lr`, printed to six significant digits. |
+| `training.tokens_consumed` | int | **Bytes** consumed: `step * grad_accum * window`. The model is byte-level, so a byte is a token. |
+| `training.wall_clock_start` | int | Unix epoch seconds when the process started. |
+| `training.dataloader.num_windows` | int | Size of the window table the save was trained on. |
+| `training.dataloader.window` | int | Window length used to build that table. |
+| `training.dataloader.epoch` | int | `(step * grad_accum) / num_windows`. |
+| `training.dataloader.window_index` | int | `(step * grad_accum) % num_windows`. |
+| `training.best_metric` | object | `{name, value, step}` on best saves only. |
+
+### Derived state and resume
+
+No RNG blob is stored. The window order is a pure function of
+`(seed, data_step)` through `train_window_index`, and the diffusion timestep draw is
+`f(seed, data_step)`, where `data_step = step * grad_accum`. Resuming from a step therefore
+reproduces the same data stream without extra state.
+
+`dataloader.num_windows` and `dataloader.window` are persisted anyway because a stored
+`window_index` only names the same window when the table still matches. If a resumed run
+builds a different table (different corpus, `--doc-boundaries`, or `--window`), the trainer
+prints a warning to stderr:
+
+```text
+[CKPT] warning: resumed checkpoint recorded dataloader num_windows=54422 window=32,
+current run has num_windows=108845 window=16; window_index-based data order is not comparable
+```
+
+It then continues, and prints the resumed `tokens_consumed`, epoch and window index on
+stdout.
+
+### Migration and precedence
+
+`fblt._checkpoint.migrate_metadata` brings older metadata up to `CURRENT_CONFIG_VERSION`
+without mutating the input and reports what it had to assume:
+
+```python
+from fblt._checkpoint import migrate_metadata
+
+meta = read_meta("runs/debug/checkpoints/step_000120.fblt")
+migrated, report = migrate_metadata(meta)
+report["from_version"], report["assumed"], report["conflicts"]
+```
+
+| From | To | Filled when missing |
+|------|----|--------------------|
+| 0 (no `config_version`) | 1 | `cross_attn="all"`, `d0_mode="learned"`, `diffusion=1`, `block_size=4`, `window=48` |
+
+Those five values are the compiled-in `train_args.c` defaults. Shape keys (`embed`,
+`hidden`, the three layer counts) have no default: guessing them would change tensor
+shapes, so a missing shape stays missing. A `config_version` newer than the reader supports
+raises `ValueError` instead of guessing.
+
+Legacy metadata that repeats a key both at the top level and under `config` is reported in
+`report["conflicts"]` when the two disagree; the nested `config` value wins. A key that
+exists only at the top level is adopted into `config`, because it is the file's own value
+rather than an assumption.
+
+When the sources disagree at run time the precedence is: CLI flag, then checkpoint
+metadata, then the `resolved_config.yaml` sidecar, then an error. `fblt-infer` implements
+that order; `model_info` reads the checkpoint only and never invents a sidecar value.
+
+Still not recorded: git commit, package version, and per-rank optimizer shards.
 
 ## Inspecting
 
@@ -140,7 +234,11 @@ python -m fblt.model_info runs/debug/checkpoints/best_000120.fblt
   "tensor_count": 36,
   "param_count": 23760,
   "step": 120,
-  "best_metric": {"name": "causal_bpb", "value": 8.001449, "step": 120}
+  "best_metric": {"name": "causal_bpb", "value": 8.001449, "step": 120},
+  "config_version": 1,
+  "tokens_consumed": 15360,
+  "dataloader": {"num_windows": 13604, "window": 128, "epoch": 0, "window_index": 120},
+  "migration": {"from_version": 1, "to_version": 1, "assumed": [], "conflicts": []}
 }
 ```
 
@@ -148,11 +246,12 @@ The tensor section is walked by seeking over payloads, so the command does not r
 multi-GB checkpoint into memory. A truncated payload is an error, not a partial count.
 
 The same information is available programmatically in `fblt/_checkpoint.py`:
-`read_meta`, `checkpoint_metadata`, `checkpoint_step`, `latest_checkpoint`,
-`best_checkpoint`, `resume_checkpoint`, `model_info`. `latest_checkpoint` and
-`best_checkpoint` honour the pointer files, validate the container (header and tensor
-walk), and skip a truncated file instead of returning it. Without pointer files they fall
-back to `step_<digits>` ordering and to `training.best_metric` metadata respectively.
+`read_meta`, `migrate_metadata`, `checkpoint_metadata`, `checkpoint_step`,
+`latest_checkpoint`, `best_checkpoint`, `resume_checkpoint`, `model_info`.
+`latest_checkpoint` and `best_checkpoint` honour the pointer files, validate the container
+(header and tensor walk), and skip a truncated file instead of returning it. Without pointer
+files they fall back to `step_<digits>` ordering and to `training.best_metric` metadata
+respectively.
 
 ## Hugging Face export
 
