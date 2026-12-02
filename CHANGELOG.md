@@ -108,6 +108,16 @@ be a minor version.
 
 ### Fixed
 
+- `--flash-attn` was parsed and then ignored: the flash path was only reachable through the
+  `BLT_FLASH_ATTN` environment variable. The flag now turns it on and is rejected on the CPU
+  backend, where the attention core materializes the score matrix. `--model-mb` was parsed and
+  ignored the same way; the model arena now honours it (1024 MB CUDA default, 64 MB CPU). (#112)
+- Two `test_grad_accum_cli` checks compared whole checkpoint files, which embed
+  `wall_clock_start`; they now compare tensor payloads, so a run that crosses a second boundary
+  no longer fails. (#112)
+- Best-checkpoint metadata wrote `best_metric` at the top level instead of inside `training`, so
+  `checkpoint_metadata`, `model_info` and the `--resume best` metadata scan all saw `None` and
+  fell back to the latest checkpoint. It now lives under `training.best_metric` as documented. (#112)
 - `fblt-train` filled a default `--save-weights` path even when `--save-dir` was set, so every
   checkpoint was written twice (once by each mechanism). The default is now skipped when
   `--save-dir` names the file.

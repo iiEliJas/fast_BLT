@@ -232,6 +232,7 @@ real margin. Anything larger, a wider model, or a bigger `--cuda-scratch-mb` wil
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--scratch-mb N` | derived | Trainer scratch arena in MB; 0 derives `512 * (window/512)^2 / 2`, floor 512 |
+| `--model-mb N` | 1024 CUDA, 64 CPU | Arena for model weights, gradients and the entropy LM; raise it when a large model or `--grad-accum N > 1` exhausts the default |
 | `--cuda-scratch-mb N` | 0 | CUDA kernel scratch pool, separate from the arena above |
 
 The trainer prints its derived arena size at startup:
@@ -264,7 +265,7 @@ works with a prompt of any length up to the sequence bound, which is derived fro
 | `--fp8-format e4m3\|e5m2` | e4m3 | FP8 encoding for `--dtype fp8`. Rejected unless an FP8 dtype is selected |
 | `--bf16` | off | Alias for `--dtype bf16` |
 | `--fp8` | off | Alias for `--dtype fp8` |
-| `--flash-attn` | off | LSE-based flash attention (CUDA only, experimental) |
+| `--flash-attn` | off | LSE-based flash attention; rejected by the CPU backend, which materializes the score matrix |
 
 ### Mixed precision (BF16 / FP16 / FP8)
 

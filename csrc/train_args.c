@@ -34,7 +34,7 @@ static void usage(void) {
                     "  --cuda-scratch-mb N     CUDA kernel scratch pool size in MB\n"
                     "  --scratch-mb N           trainer scratch arena size in MB; 0 derives it from --window\n"
                     "                          (see docs/CLI_REFERENCE.md for the memory cost of long windows)\n"
-                    "  --model-mb N           CUDA model arena size in MB (default 1024)\n"
+                    "  --model-mb N           Model arena size in MB (default 1024 CUDA, 64 CPU)\n"
                     "  --deterministic         bit-reproducible training (slower)\n"
                     "\n"
                     "model:\n"

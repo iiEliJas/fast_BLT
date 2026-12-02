@@ -288,7 +288,9 @@ def test_grad_accum_one_is_bit_identical_to_default(tmp_path):
     run_train([*common, "--save-weights", str(default_path)])
     run_train([*common, "--grad-accum", "1", "--save-weights", str(explicit_path)])
 
-    assert default_path.read_bytes() == explicit_path.read_bytes()
+    # Wall-clock seconds are stamped into the metadata, so two runs can differ
+    # there. The tensor payloads are the claim: same seed and steps, same bits.
+    assert read_checkpoint(default_path)[1] == read_checkpoint(explicit_path)[1]
 
 
 def test_resume_matches_uninterrupted_run(tmp_path):
@@ -352,6 +354,7 @@ def test_resume_matches_uninterrupted_run(tmp_path):
     )
 
     # Resuming at step 4 must reproduce the uninterrupted 8-step trajectory,
-    # including AdamW moments and the bias-correction counter.
-    assert full_weights.read_bytes() == resumed_weights.read_bytes()
+    # including AdamW moments and the bias-correction counter. The weights'
+    # metadata carries a wall-clock start, so compare tensors, not whole files.
+    assert read_checkpoint(full_weights)[1] == read_checkpoint(resumed_weights)[1]
     assert full_optim.read_bytes() == resumed_optim.read_bytes()
