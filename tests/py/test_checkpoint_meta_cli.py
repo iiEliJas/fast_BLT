@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from fblt._checkpoint import read_meta
+from fblt._checkpoint import best_checkpoint, read_meta
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUILD_DIR = Path(os.environ.get("FBLT_BUILD_DIR", REPO_ROOT / "build"))
@@ -101,6 +101,39 @@ def test_metadata_records_dataloader_and_loop_state(tmp_path):
     assert training["tokens_consumed"] == data_step * WINDOW
     assert dataloader["epoch"] == data_step // num_windows
     assert dataloader["window_index"] == data_step % num_windows
+
+
+def test_best_checkpoint_records_the_winning_metric(tmp_path):
+    save_dir = tmp_path / "run"
+    checkpoints = save_dir / "checkpoints"
+    run_train(
+        base_args(save_dir)
+        + [
+            "--steps",
+            "1",
+            "--save-every",
+            "1",
+            "--eval-corpus",
+            str(REPO_ROOT / "data" / "heldout.bin"),
+            "--eval-every",
+            "1",
+            "--eval-windows",
+            "1",
+            "--save-best",
+            str(checkpoints / "best_%06d.fblt"),
+        ]
+    )
+
+    best = checkpoints / "best_000001.fblt"
+    assert best.is_file()
+    metric = read_meta(str(best))["training"]["best_metric"]
+    assert metric["name"] == "causal_bpb"
+    assert metric["step"] == 1
+
+    # Drop the pointer so the lookup has to read the metadata, which is where
+    # the winner is recorded. A plain step save carries no best_metric.
+    (checkpoints / "best.txt").unlink()
+    assert Path(best_checkpoint(str(save_dir))) == best
 
 
 def test_resume_warns_when_dataloader_shape_changed(tmp_path):

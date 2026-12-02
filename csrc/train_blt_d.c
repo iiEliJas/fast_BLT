@@ -175,14 +175,14 @@ static void blt_build_meta(char *buf, size_t cap, const args_t *a, const blt_met
     meta_append(buf, cap, &used,
                 "\"training\":{\"step\":%zu,\"optimizer\":\"%s\",\"seed\":%llu,\"grad_accum\":%zu,"
                 "\"lr_schedule\":\"%s\",\"base_lr\":%.6g,\"tokens_consumed\":%zu,\"wall_clock_start\":%llu,"
-                "\"dataloader\":{\"num_windows\":%zu,\"window\":%zu,\"epoch\":%zu,\"window_index\":%zu}}",
+                "\"dataloader\":{\"num_windows\":%zu,\"window\":%zu,\"epoch\":%zu,\"window_index\":%zu}",
                 step, a->optimizer ? "adamw" : "sgd", (unsigned long long)a->seed, a->grad_accum,
                 a->lr_schedule == 1 ? "cosine" : "step", (double)a->lr, tokens_consumed, run->wall_clock_start,
                 run->num_windows, a->window, epoch, window_index);
     if (best_metric_name != NULL)
         meta_append(buf, cap, &used, ",\"best_metric\":{\"name\":\"%s\",\"value\":%.6f,\"step\":%zu}", best_metric_name,
                     best_value, step);
-    meta_append(buf, cap, &used, "}");
+    meta_append(buf, cap, &used, "}}");
 }
 
 // --resume: resolve the latest/best pointer under --save-dir into the ordinary
