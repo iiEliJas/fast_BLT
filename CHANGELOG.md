@@ -85,7 +85,7 @@ be a minor version.
   `fblt._checkpoint.migrate_metadata` adopts legacy top-level config keys and fills documented
   defaults for older files, reporting what it assumed, and a `--resume` whose window table
   disagrees with the current corpus or `--window` warns instead of silently reusing a stale
-  `window_index`. See `docs/CHECKPOINTS.md`. (#101)
+  `window_index`. See `docs/CHECKPOINTS.md`. (#111)
 - CI: CUDA syntax check on Ubuntu 24.04, plus the Python CLI, eval and regression tests in the
   `linux-test` job. (#62, #91, #95)
 

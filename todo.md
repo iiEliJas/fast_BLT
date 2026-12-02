@@ -37,7 +37,7 @@ full workflow, see [docs/RESEARCH_GUIDE.md](docs/RESEARCH_GUIDE.md).
 | 6 | Compute-optimal scaling dial | Training | Open |
 | 7 | Document-aware data pipeline | Data | Partial (mask + manifest, PR #95; sharding/streaming remain) |
 | 8 | Batched inference and KV cache | Inference | Partial (storage + helper, PRs #69/#70) |
-| 9 | Checkpoint ergonomics | Checkpoints | Done (PR #101: `--save-dir`/`--resume`, atomic writes, metadata v2 with dataloader/loop state, `config_version` migration) |
+| 9 | Checkpoint ergonomics | Checkpoints | Done (PR #111: `--save-dir`/`--resume`, atomic writes, metadata v2 with dataloader/loop state, `config_version` migration) |
 | 10 | Byte-level SFT and chat | Post-training | Open |
 | 11 | Sandboxed tool execution | Post-training | Open |
 | 12 | RL / GRPO | Post-training | Open |
@@ -857,7 +857,7 @@ the batch together (`nanochat/engine.py`).
 
 ## 9. Checkpoint ergonomics
 
-- **Status:** Done (PR #98: `--save-dir`/`--resume`, atomic writes, latest/best pointers, `model_info` counts; PR #101: metadata v2 with dataloader/loop state and `config_version` migration. Git-commit/package-version stamping and per-rank shards remain out of scope)
+- **Status:** Done (PR #98: `--save-dir`/`--resume`, atomic writes, latest/best pointers, `model_info` counts; PR #111: metadata v2 with dataloader/loop state and `config_version` migration. Git-commit/package-version stamping and per-rank shards remain out of scope)
 - **Area:** Checkpoints
 - **Depends on:** nothing
 
