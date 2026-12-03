@@ -1,16 +1,35 @@
 #ifndef BLT_OPS_FP8_CONVERT_H
 #define BLT_OPS_FP8_CONVERT_H
 
-// Bit-exact scalar conversions between FP32 and the narrow float formats.
-// These mirror the __nv_cvt_* / __half intrinsics used by the CUDA backend so
-// CPU emulation and GPU kernels agree bit-for-bit for finite inputs.
+#if defined(__CUDA_ARCH__)
+#error "fp8_convert.h is host-only; device code must use the __nv_cvt_* intrinsics"
+#endif
+
+// Host-side portable oracle for the FP8 formats. The CUDA backend deliberately
+// converts through __nv_cvt_float_to_fp8(..., __NV_SATFINITE, ...) and
+// __nv_cvt_fp8_to_halfraw instead. The two implementations are required to
+// agree bit-for-bit for all encodings; tests/unit/core/test_fp8_convert.c
+// enforces that.
 //
 // E4M3 follows OCP FP8 (1-4-3, bias 7, max finite 448, encoding 0x7F is NaN).
 // E5M2 follows OCP FP8 (1-5-2, bias 15, max finite 57344).
+//
+// fabsf is used for the sign clear and ldexpf for power-of-two scaling; both
+// are exact bit operations here, so they do not perturb the result.
 
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
+
+// Rounds a non-negative value to the nearest integer, ties to even, without
+// consulting the ambient FP rounding mode. All call sites pass x in [0, 8).
+static inline uint32_t blt_f32_rne_u32(float x) {
+    const uint32_t i = (uint32_t)x;  // C truncation, independent of rounding mode
+    const float frac = x - (float)i; // exact at these magnitudes
+    if (frac > 0.5f) return i + 1u;
+    if (frac == 0.5f) return i + (i & 1u);
+    return i;
+}
 
 static inline uint8_t blt_f32_to_e4m3(float f) {
     uint32_t b;
@@ -31,7 +50,7 @@ static inline uint8_t blt_f32_to_e4m3(float f) {
     float mag = fabsf(f);
 
     if (e < -6) {
-        uint32_t m = (uint32_t)rintf(mag * 512.0f); // quantum 2^-9
+        uint32_t m = blt_f32_rne_u32(mag * 512.0f); // quantum 2^-9
         if (m > 7u) {
             return (uint8_t)((sign << 7) | (1u << 3));
         }
@@ -83,7 +102,8 @@ static inline uint8_t blt_f32_to_e5m2(float f) {
     uint32_t bm = b & 0x7FFFFFu;
 
     if (be == 0xFFu) {
-        return bm ? (uint8_t)0x7Fu : (uint8_t)((sign << 7) | 0x7Cu);
+        // __NV_SATFINITE maps infinities to the largest finite value.
+        return bm ? (uint8_t)0x7Fu : (uint8_t)((sign << 7) | 0x7Bu);
     }
     if (be == 0u && bm == 0u) {
         return (uint8_t)(sign << 7);
@@ -93,7 +113,7 @@ static inline uint8_t blt_f32_to_e5m2(float f) {
     float mag = fabsf(f);
 
     if (e < -14) {
-        uint32_t m = (uint32_t)rintf(mag * 65536.0f); // quantum 2^-16
+        uint32_t m = blt_f32_rne_u32(mag * 65536.0f); // quantum 2^-16
         if (m > 3u) {
             return (uint8_t)((sign << 7) | (1u << 2));
         }
