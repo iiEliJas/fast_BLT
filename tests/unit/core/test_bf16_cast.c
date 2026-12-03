@@ -32,6 +32,15 @@ int run_bf16_cast_tests(void) {
     blt_arena *arena = blt_arena_create(16384, BLT_BACKEND_CPU);
     TEST_ASSERT(arena != NULL);
 
+    // Predicate semantics: the format-specific predicates must not overlap.
+    TEST_ASSERT(blt_dtype_is_bf16(BLT_DTYPE_BF16) == 1);
+    TEST_ASSERT(blt_dtype_is_fp16(BLT_DTYPE_BF16) == 0);
+    TEST_ASSERT(blt_dtype_is_fp16(BLT_DTYPE_FP16) == 1);
+    TEST_ASSERT(blt_dtype_is_bf16(BLT_DTYPE_FP16) == 0);
+    TEST_ASSERT(blt_dtype_is_16bit_float(BLT_DTYPE_BF16) == 1);
+    TEST_ASSERT(blt_dtype_is_16bit_float(BLT_DTYPE_FP16) == 1);
+    TEST_ASSERT(blt_dtype_is_16bit_float(BLT_DTYPE_FP32) == 0);
+
     // ---------------------------------------------------------------
     // Test 1: fp32 -> bf16 -> fp32 round-trip preserves known values
     // ---------------------------------------------------------------

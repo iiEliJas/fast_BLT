@@ -265,8 +265,8 @@ extern "C" void blt_matmul_cuda(const blt_tensor *a, const blt_tensor *b, blt_te
         return;
     }
 
-    const int a_low = blt_dtype_is_fp16(a->dtype);
-    const int b_low = blt_dtype_is_fp16(b->dtype);
+    const int a_low = blt_dtype_is_16bit_float(a->dtype);
+    const int b_low = blt_dtype_is_16bit_float(b->dtype);
     if (a_low || b_low) {
         blt_tensor a_store = {0}, b_store = {0};
         const blt_tensor *a_use = a, *b_use = b;
@@ -357,8 +357,8 @@ extern "C" void blt_matmul_backward_cuda(const blt_tensor *a, const blt_tensor *
         return;
     }
 
-    const int a_low = blt_dtype_is_fp16(a->dtype);
-    const int b_low = blt_dtype_is_fp16(b->dtype);
+    const int a_low = blt_dtype_is_16bit_float(a->dtype);
+    const int b_low = blt_dtype_is_16bit_float(b->dtype);
     const blt_dtype low_dt = a_low ? a->dtype : (b_low ? b->dtype : BLT_DTYPE_FP32);
 
     // Stage low-precision copies of the operands and of grad_out so every
