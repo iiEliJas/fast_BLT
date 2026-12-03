@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 
 // ============================================================================
@@ -52,6 +53,52 @@ static void measure_once(bench_stats *out) {
     bench_stats_compute(out, samples, ITERATIONS);
 }
 
+// Locates the physical line containing the escaping probe and verifies that
+// the escaped sequences survived verbatim, with no raw newline inside the
+// record. Reads the whole file so the check stays portable (no line buffers).
+static int check_escaping_probe(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return 0;
+    }
+    const long size = ftell(f);
+    if (size < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return 0;
+    }
+    char *buf = (char *)malloc((size_t)size + 1);
+    if (!buf) {
+        fclose(f);
+        return 0;
+    }
+    const size_t got = fread(buf, 1, (size_t)size, f);
+    fclose(f);
+    buf[got] = '\0';
+
+    const char *probe = strstr(buf, "probe");
+    if (!probe) {
+        free(buf);
+        return 0;
+    }
+    // Walk back to the start of the physical line holding the probe.
+    const char *line = probe;
+    while (line > buf && line[-1] != '\n') --line;
+    const char *nl = strchr(probe, '\n');
+
+    int ok = (nl != NULL);
+    if (ok) {
+        static const char *const needles[] = {"probe\\\"name\\\\x", "tag\\nline", "phase\\t1", "key\\\"q"};
+        for (size_t i = 0; i < sizeof(needles) / sizeof(needles[0]); ++i) {
+            const char *hit = strstr(line, needles[i]);
+            if (hit == NULL || hit >= nl) ok = 0;
+        }
+    }
+    free(buf);
+    return ok;
+}
+
 int main(int argc, char **argv) {
     const char *jsonl_path = (argc > 1) ? argv[1] : "bench/dummy_results.jsonl";
 
@@ -94,6 +141,24 @@ int main(int argc, char **argv) {
         pass = 0;
     }
 
+    // Nested timers must be independent: each handle carries its own start
+    // stamp, so the outer interval still covers the inner one.
+    bench_timer outer_t;
+    bench_timer inner_t;
+    bench_timer_begin(&outer_t);
+    bench_timer_begin(&inner_t);
+    workload(NULL);
+    const uint64_t inner_ns = bench_timer_end_ns(&inner_t);
+    const uint64_t outer_ns = bench_timer_end_ns(&outer_t);
+    if (outer_ns < inner_ns) {
+        fprintf(stderr, "[FAIL] nested timer: outer %llu ns < inner %llu ns\n", (unsigned long long)outer_ns,
+                (unsigned long long)inner_ns);
+        pass = 0;
+    } else {
+        printf("  [OK] nested timers independent (outer %llu ns >= inner %llu ns)\n", (unsigned long long)outer_ns,
+               (unsigned long long)inner_ns);
+    }
+
     // emit two dummy JSONL entries for bench_report.py
     bench_result r1;
     bench_result_init(&r1, "selftest_workload", "dummy_a", "harness_selftest");
@@ -113,6 +178,22 @@ int main(int argc, char **argv) {
     }
     printf("  [OK] wrote 2 dummy entries to %s\n", jsonl_path);
     printf("  check report: python3 tools/bench_report.py --results %s --baseline dummy_a\n", jsonl_path);
+
+    // Escaping probe: string fields and a metric key that need JSON escaping.
+    bench_result r3;
+    bench_result_init(&r3, "probe\"name\\x", "tag\nline", "phase\t1");
+    r3.latency = run1;
+    bench_result_add_metric(&r3, "key\"q", 7.0);
+    if (bench_write_json(jsonl_path, &r3) != 0) {
+        fprintf(stderr, "[FAIL] could not append escaping probe to %s\n", jsonl_path);
+        return 1;
+    }
+    if (!check_escaping_probe(jsonl_path)) {
+        fprintf(stderr, "[FAIL] JSONL escaping probe did not round-trip\n");
+        pass = 0;
+    } else {
+        printf("  [OK] JSONL escaping probe round-trips\n");
+    }
 
     printf(pass ? "SELFTEST PASS\n" : "SELFTEST FAIL\n");
     return pass ? 0 : 1;
