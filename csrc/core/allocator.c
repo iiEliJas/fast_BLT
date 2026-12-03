@@ -33,6 +33,8 @@ static void aligned_free(void *ptr) {
 }
 
 blt_arena *blt_arena_create(size_t capacity_bytes, blt_backend backend) {
+    BLT_REQUIRE(capacity_bytes > 0, "arena capacity must be nonzero");
+
     blt_arena *arena = (blt_arena *)calloc(1, sizeof(*arena));
     if (!arena) {
         BLT_FATAL("failed to allocate arena struct");
@@ -89,13 +91,17 @@ void *blt_arena_alloc(blt_arena *arena, size_t bytes, size_t alignment) {
         BLT_FATAL("invalid arena");
     }
 
-    if (alignment == 0) {
-        alignment = 1;
+    // Alignment must be a power of two; 1 is allowed for byte buffers.
+    if (alignment == 0 || (alignment & (alignment - 1)) != 0) {
+        BLT_FATAL("arena alignment must be a nonzero power of two: got %zu", alignment);
     }
 
     size_t current = arena->offset;
+    if (current > arena->capacity) {
+        BLT_FATAL("arena offset exceeds capacity: offset %zu, capacity %zu", current, arena->capacity);
+    }
     size_t aligned = (current + (alignment - 1)) & ~(alignment - 1);
-    if (aligned + bytes > arena->capacity) {
+    if (aligned > arena->capacity || bytes > arena->capacity - aligned) {
         BLT_FATAL("arena allocation exceeded capacity: need %zu (aligned %zu), "
                   "offset %zu, capacity %zu",
                   bytes, aligned, current, arena->capacity);
@@ -108,10 +114,11 @@ void *blt_arena_alloc(blt_arena *arena, size_t bytes, size_t alignment) {
 
 blt_tensor blt_tensor_create_uninit(blt_arena *arena, const size_t *shape, size_t ndim, blt_dtype dtype) {
     blt_tensor tensor;
+    BLT_REQUIRE(arena != NULL, "blt_tensor_create_uninit requires a non-NULL arena");
     memset(&tensor, 0, sizeof(tensor));
 
     tensor.dtype = dtype;
-    tensor.backend = arena ? arena->backend : BLT_BACKEND_CPU;
+    tensor.backend = arena->backend;
     tensor.is_view = false;
     tensor.ndim = ndim;
 
@@ -130,10 +137,11 @@ blt_tensor blt_tensor_create_uninit(blt_arena *arena, const size_t *shape, size_
 
 blt_tensor blt_tensor_create(blt_arena *arena, const size_t *shape, size_t ndim, blt_dtype dtype) {
     blt_tensor tensor;
+    BLT_REQUIRE(arena != NULL, "blt_tensor_create requires a non-NULL arena");
     memset(&tensor, 0, sizeof(tensor));
 
     tensor.dtype = dtype;
-    tensor.backend = arena ? arena->backend : BLT_BACKEND_CPU;
+    tensor.backend = arena->backend;
     tensor.is_view = false;
     tensor.ndim = ndim;
 

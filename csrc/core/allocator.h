@@ -18,6 +18,7 @@ typedef struct {
 blt_arena *blt_arena_create(size_t capacity_bytes, blt_backend backend);
 void blt_arena_destroy(blt_arena *arena);
 void blt_arena_reset(blt_arena *arena);
+// Alignment must be a nonzero power of two; 1 selects byte alignment.
 void *blt_arena_alloc(blt_arena *arena, size_t bytes, size_t alignment);
 blt_tensor blt_tensor_create(blt_arena *arena, const size_t *shape, size_t ndim, blt_dtype dtype);
 blt_tensor blt_tensor_create_uninit(blt_arena *arena, const size_t *shape, size_t ndim, blt_dtype dtype);
