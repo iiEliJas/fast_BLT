@@ -130,15 +130,15 @@ void blt_cross_attention_forward(const blt_tensor *query_in, const blt_tensor *k
 
     {
         blt_tensor zt;
-        blt_tensor_view_2d(&zt, combined_data, q_numel, 1, query_in->backend);
+        blt_tensor_view_2d(&zt, combined_data, q_numel, 1, BLT_DTYPE_FP32, query_in->backend);
         zero_tensor(&zt);
     }
 
     // Q and K/V come from different inputs, so three separate matmuls.
     blt_tensor q_tensor, k_tensor, v_tensor;
-    blt_tensor_view_2d(&q_tensor, q_data, num_patches, embed_dim, query_in->backend);
-    blt_tensor_view_2d(&k_tensor, k_data, seq_len, embed_dim, kv_in->backend);
-    blt_tensor_view_2d(&v_tensor, v_data, seq_len, embed_dim, kv_in->backend);
+    blt_tensor_view_2d(&q_tensor, q_data, num_patches, embed_dim, BLT_DTYPE_FP32, query_in->backend);
+    blt_tensor_view_2d(&k_tensor, k_data, seq_len, embed_dim, BLT_DTYPE_FP32, kv_in->backend);
+    blt_tensor_view_2d(&v_tensor, v_data, seq_len, embed_dim, BLT_DTYPE_FP32, kv_in->backend);
 
     blt_matmul(query_in, weights->weight_q, &q_tensor);
     blt_matmul(kv_in, weights->weight_k, &k_tensor);
@@ -154,7 +154,7 @@ void blt_cross_attention_forward(const blt_tensor *query_in, const blt_tensor *k
     }
 
     blt_tensor combined_tensor;
-    blt_tensor_view_2d(&combined_tensor, combined_data, num_patches, embed_dim, query_in->backend);
+    blt_tensor_view_2d(&combined_tensor, combined_data, num_patches, embed_dim, BLT_DTYPE_FP32, query_in->backend);
     blt_matmul(&combined_tensor, weights->weight_proj, output);
 
     // Arena cleanup is the caller's responsibility.
@@ -185,14 +185,14 @@ static void attn_bwd_recompute_forward(const blt_tensor *query_in, const blt_ten
     cache->weights_all = (float *)blt_arena_alloc(arena, weights_numel * sizeof(float), sizeof(float));
     {
         blt_tensor zt;
-        blt_tensor_view_2d(&zt, cache->combined_data, q_numel, 1, query_in->backend);
+        blt_tensor_view_2d(&zt, cache->combined_data, q_numel, 1, BLT_DTYPE_FP32, query_in->backend);
         zero_tensor(&zt);
     }
 
     blt_tensor q_tensor, k_tensor, v_tensor;
-    blt_tensor_view_2d(&q_tensor, cache->q_data, num_patches, embed_dim, query_in->backend);
-    blt_tensor_view_2d(&k_tensor, cache->k_data, seq_len, embed_dim, kv_in->backend);
-    blt_tensor_view_2d(&v_tensor, cache->v_data, seq_len, embed_dim, kv_in->backend);
+    blt_tensor_view_2d(&q_tensor, cache->q_data, num_patches, embed_dim, BLT_DTYPE_FP32, query_in->backend);
+    blt_tensor_view_2d(&k_tensor, cache->k_data, seq_len, embed_dim, BLT_DTYPE_FP32, kv_in->backend);
+    blt_tensor_view_2d(&v_tensor, cache->v_data, seq_len, embed_dim, BLT_DTYPE_FP32, kv_in->backend);
 
     blt_matmul(query_in, weights->weight_q, &q_tensor);
     blt_matmul(kv_in, weights->weight_k, &k_tensor);
@@ -266,11 +266,13 @@ void blt_cross_attention_backward(const blt_tensor *query_in, const blt_tensor *
 
     // Backward through output projection: output = combined @ weight_proj
     blt_tensor combined_tensor;
-    blt_tensor_view_2d(&combined_tensor, cache.combined_data, num_patches, embed_dim, query_in->backend);
+    blt_tensor_view_2d(&combined_tensor, cache.combined_data, num_patches, embed_dim, BLT_DTYPE_FP32,
+                       query_in->backend);
 
     float *grad_combined_data = (float *)blt_arena_alloc(arena, num_patches * embed_dim * sizeof(float), sizeof(float));
     blt_tensor grad_combined_tensor;
-    blt_tensor_view_2d(&grad_combined_tensor, grad_combined_data, num_patches, embed_dim, query_in->backend);
+    blt_tensor_view_2d(&grad_combined_tensor, grad_combined_data, num_patches, embed_dim, BLT_DTYPE_FP32,
+                       query_in->backend);
 
     blt_matmul_backward(&combined_tensor, weights->weight_proj, grad_out, &grad_combined_tensor,
                         &grad_weights->grad_weight_proj);
@@ -281,17 +283,17 @@ void blt_cross_attention_backward(const blt_tensor *query_in, const blt_tensor *
     float *grad_v_data = (float *)blt_arena_alloc(arena, seq_len * embed_dim * sizeof(float), sizeof(float));
     {
         blt_tensor zt;
-        blt_tensor_view_2d(&zt, grad_q_data, num_patches * embed_dim, 1, query_in->backend);
+        blt_tensor_view_2d(&zt, grad_q_data, num_patches * embed_dim, 1, BLT_DTYPE_FP32, query_in->backend);
         zero_tensor(&zt);
     }
     {
         blt_tensor zt;
-        blt_tensor_view_2d(&zt, grad_k_data, seq_len * embed_dim, 1, query_in->backend);
+        blt_tensor_view_2d(&zt, grad_k_data, seq_len * embed_dim, 1, BLT_DTYPE_FP32, query_in->backend);
         zero_tensor(&zt);
     }
     {
         blt_tensor zt;
-        blt_tensor_view_2d(&zt, grad_v_data, seq_len * embed_dim, 1, query_in->backend);
+        blt_tensor_view_2d(&zt, grad_v_data, seq_len * embed_dim, 1, BLT_DTYPE_FP32, query_in->backend);
         zero_tensor(&zt);
     }
 
@@ -329,20 +331,20 @@ void blt_cross_attention_backward(const blt_tensor *query_in, const blt_tensor *
 
     // Backward through input projections.
     blt_tensor grad_q_tensor;
-    blt_tensor_view_2d(&grad_q_tensor, grad_q_data, num_patches, embed_dim, query_in->backend);
+    blt_tensor_view_2d(&grad_q_tensor, grad_q_data, num_patches, embed_dim, BLT_DTYPE_FP32, query_in->backend);
     blt_matmul_backward(query_in, weights->weight_q, &grad_q_tensor, grad_query_in, &grad_weights->grad_weight_q);
 
     // K and V share the same input, so grad_kv_in is the sum of both matmul
     // input gradients.
     blt_tensor grad_k_tensor, grad_v_tensor;
-    blt_tensor_view_2d(&grad_k_tensor, grad_k_data, seq_len, embed_dim, kv_in->backend);
-    blt_tensor_view_2d(&grad_v_tensor, grad_v_data, seq_len, embed_dim, kv_in->backend);
+    blt_tensor_view_2d(&grad_k_tensor, grad_k_data, seq_len, embed_dim, BLT_DTYPE_FP32, kv_in->backend);
+    blt_tensor_view_2d(&grad_v_tensor, grad_v_data, seq_len, embed_dim, BLT_DTYPE_FP32, kv_in->backend);
 
     float *grad_kv_k_data = (float *)blt_arena_alloc(arena, seq_len * embed_dim * sizeof(float), sizeof(float));
     float *grad_kv_v_data = (float *)blt_arena_alloc(arena, seq_len * embed_dim * sizeof(float), sizeof(float));
     blt_tensor grad_kv_k_tensor, grad_kv_v_tensor;
-    blt_tensor_view_2d(&grad_kv_k_tensor, grad_kv_k_data, seq_len, embed_dim, kv_in->backend);
-    blt_tensor_view_2d(&grad_kv_v_tensor, grad_kv_v_data, seq_len, embed_dim, kv_in->backend);
+    blt_tensor_view_2d(&grad_kv_k_tensor, grad_kv_k_data, seq_len, embed_dim, BLT_DTYPE_FP32, kv_in->backend);
+    blt_tensor_view_2d(&grad_kv_v_tensor, grad_kv_v_data, seq_len, embed_dim, BLT_DTYPE_FP32, kv_in->backend);
 
     blt_matmul_backward(kv_in, weights->weight_k, &grad_k_tensor, &grad_kv_k_tensor, &grad_weights->grad_weight_k);
     blt_matmul_backward(kv_in, weights->weight_v, &grad_v_tensor, &grad_kv_v_tensor, &grad_weights->grad_weight_v);

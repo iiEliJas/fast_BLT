@@ -96,7 +96,7 @@ void blt_entropy_lm_forward(const blt_entropy_lm *model, const blt_tensor *bytes
 
     // Shifted cross-entropy: position t predicts byte at t+1.
     blt_tensor shifted_logits;
-    blt_tensor_view_2d(&shifted_logits, logits_full.data, seq_len - 1, 256, h.backend);
+    blt_tensor_view_2d(&shifted_logits, logits_full.data, seq_len - 1, 256, BLT_DTYPE_FP32, h.backend);
 
     blt_tensor shifted_targets;
     view_1d_offset(&shifted_targets, bytes_in, 1, seq_len - 1);
@@ -139,7 +139,7 @@ void blt_entropy_lm_backward(const blt_entropy_lm *model, const blt_tensor *byte
     blt_matmul(&final_x, &model->lm_head_weight, &logits_full);
 
     blt_tensor shifted_logits;
-    blt_tensor_view_2d(&shifted_logits, logits_full.data, seq_len - 1, 256, final_x.backend);
+    blt_tensor_view_2d(&shifted_logits, logits_full.data, seq_len - 1, 256, BLT_DTYPE_FP32, final_x.backend);
 
     blt_tensor shifted_targets;
     view_1d_offset(&shifted_targets, bytes_in, 1, seq_len - 1);

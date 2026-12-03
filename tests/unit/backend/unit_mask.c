@@ -137,12 +137,12 @@ static int run_patch_k_split(void) {
 
     // view as [num_patches*k, E]
     blt_tensor split_view;
-    blt_tensor_view_2d(&split_view, p.data, num_patches * k, E, p.backend);
+    blt_tensor_view_2d(&split_view, p.data, num_patches * k, E, BLT_DTYPE_FP32, p.backend);
     TEST_ASSERT(split_view.shape[0] == num_patches * k && split_view.shape[1] == E);
 
     // view back as [num_patches, patch_dim]
     blt_tensor concat_view;
-    blt_tensor_view_2d(&concat_view, split_view.data, num_patches, patch_dim, split_view.backend);
+    blt_tensor_view_2d(&concat_view, split_view.data, num_patches, patch_dim, BLT_DTYPE_FP32, split_view.backend);
     TEST_ASSERT(concat_view.shape[0] == num_patches && concat_view.shape[1] == patch_dim);
 
     // must be bit-identical to the original data, since its the same buffer

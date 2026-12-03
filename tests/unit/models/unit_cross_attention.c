@@ -228,8 +228,8 @@ int run_cross_attention_masked_model_tests(void) {
 
     // Patch 0 row (row 0) has to be identical between the runs
     blt_tensor patch0_a, patch0_b;
-    blt_tensor_view_2d(&patch0_a, (float *)output_a.data, 1, 4, output_a.backend);
-    blt_tensor_view_2d(&patch0_b, (float *)output_b.data, 1, 4, output_b.backend);
+    blt_tensor_view_2d(&patch0_a, (float *)output_a.data, 1, 4, BLT_DTYPE_FP32, output_a.backend);
+    blt_tensor_view_2d(&patch0_b, (float *)output_b.data, 1, 4, BLT_DTYPE_FP32, output_b.backend);
 
     TEST_ASSERT_CLOSE(&patch0_a, &patch0_b, 1e-4f);
 

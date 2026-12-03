@@ -75,8 +75,10 @@ static le_context make_context(const blt_local_encoder *model, size_t seq_len, c
 
     size_t head_dim = model->config.embed_dim / model->config.num_heads;
     size_t half = head_dim / 2;
-    blt_tensor_view_2d(&ctx.rope_cos_view, model->rope_cos_cache.data, seq_len, half, model->rope_cos_cache.backend);
-    blt_tensor_view_2d(&ctx.rope_sin_view, model->rope_sin_cache.data, seq_len, half, model->rope_sin_cache.backend);
+    blt_tensor_view_2d(&ctx.rope_cos_view, model->rope_cos_cache.data, seq_len, half, BLT_DTYPE_FP32,
+                       model->rope_cos_cache.backend);
+    blt_tensor_view_2d(&ctx.rope_sin_view, model->rope_sin_cache.data, seq_len, half, BLT_DTYPE_FP32,
+                       model->rope_sin_cache.backend);
 
     return ctx;
 }
@@ -275,7 +277,7 @@ void blt_local_encoder_forward(const blt_local_encoder *model, const blt_tensor 
         if (blt_local_cross_attn_fires(config->cross_attn_placement, config->cross_attn_all_layers, config->num_layers,
                                        l)) {
             blt_tensor p_view;
-            blt_tensor_view_2d(&p_view, p.data, num_patches * k, E, p.backend);
+            blt_tensor_view_2d(&p_view, p.data, num_patches * k, E, BLT_DTYPE_FP32, p.backend);
 
             blt_tensor query_view = blt_tensor_create(arena, (size_t[]){num_patches * k, E}, 2, BLT_DTYPE_FP32);
             blt_rmsnorm_forward(&p_view, &s->cross_norm_weight, &query_view);
@@ -285,7 +287,7 @@ void blt_local_encoder_forward(const blt_local_encoder *model, const blt_tensor 
             blt_cross_attention_forward(&query_view, &h, &xw, &cross_out_split, &cross_config, arena);
 
             blt_tensor cross_out_concat;
-            blt_tensor_view_2d(&cross_out_concat, cross_out_split.data, num_patches, patch_dim,
+            blt_tensor_view_2d(&cross_out_concat, cross_out_split.data, num_patches, patch_dim, BLT_DTYPE_FP32,
                                cross_out_split.backend);
 
             blt_tensor p_next = blt_tensor_create(arena, patch_shape, 2, BLT_DTYPE_FP32);
@@ -390,7 +392,7 @@ void blt_local_encoder_backward(const blt_local_encoder *model, const blt_tensor
             c->p_in = p;
 
             blt_tensor p_in_view;
-            blt_tensor_view_2d(&p_in_view, c->p_in.data, num_patches * k, E, c->p_in.backend);
+            blt_tensor_view_2d(&p_in_view, c->p_in.data, num_patches * k, E, BLT_DTYPE_FP32, c->p_in.backend);
 
             // Store normed_p internally as the split shape [num_patches*k, E]
             c->normed_p = blt_tensor_create(arena, (size_t[]){num_patches * k, E}, 2, BLT_DTYPE_FP32);
@@ -401,7 +403,7 @@ void blt_local_encoder_backward(const blt_local_encoder *model, const blt_tensor
             blt_cross_attention_forward(&c->normed_p, &h[l + 1], &xw, &cross_out_split, &cross_config, arena);
 
             blt_tensor cross_out_concat;
-            blt_tensor_view_2d(&cross_out_concat, cross_out_split.data, num_patches, patch_dim,
+            blt_tensor_view_2d(&cross_out_concat, cross_out_split.data, num_patches, patch_dim, BLT_DTYPE_FP32,
                                cross_out_split.backend);
 
             blt_tensor p_next = blt_tensor_create(arena, patch_shape, 2, BLT_DTYPE_FP32);
@@ -437,7 +439,7 @@ void blt_local_encoder_backward(const blt_local_encoder *model, const blt_tensor
             xg.grad_weight_proj = lg->cross_weight_proj;
 
             blt_tensor grad_out_split;
-            blt_tensor_view_2d(&grad_out_split, dP.data, num_patches * k, E, dP.backend);
+            blt_tensor_view_2d(&grad_out_split, dP.data, num_patches * k, E, BLT_DTYPE_FP32, dP.backend);
 
             blt_tensor grad_normed_p_split =
                 blt_tensor_create(arena, (size_t[]){num_patches * k, E}, 2, BLT_DTYPE_FP32);
@@ -451,14 +453,15 @@ void blt_local_encoder_backward(const blt_local_encoder *model, const blt_tensor
             dh = dh_new;
 
             blt_tensor p_in_view;
-            blt_tensor_view_2d(&p_in_view, c->p_in.data, num_patches * k, E, c->p_in.backend);
+            blt_tensor_view_2d(&p_in_view, c->p_in.data, num_patches * k, E, BLT_DTYPE_FP32, c->p_in.backend);
 
             blt_tensor grad_p_norm_split = blt_tensor_create(arena, (size_t[]){num_patches * k, E}, 2, BLT_DTYPE_FP32);
             blt_rmsnorm_backward(&grad_normed_p_split, &p_in_view, &s->cross_norm_weight, &grad_p_norm_split,
                                  &lg->cross_norm_weight);
 
             blt_tensor grad_p_norm;
-            blt_tensor_view_2d(&grad_p_norm, grad_p_norm_split.data, num_patches, patch_dim, grad_p_norm_split.backend);
+            blt_tensor_view_2d(&grad_p_norm, grad_p_norm_split.data, num_patches, patch_dim, BLT_DTYPE_FP32,
+                               grad_p_norm_split.backend);
 
             blt_tensor dP_new = blt_tensor_create(arena, patch_shape, 2, BLT_DTYPE_FP32);
             blt_add(&dP, &grad_p_norm, &dP_new);
@@ -479,7 +482,7 @@ void blt_local_encoder_backward(const blt_local_encoder *model, const blt_tensor
     // Sum the k column blocks of each grad row into the pooled gradient.
     for (size_t sj = 0; sj < k; sj++) {
         blt_tensor block_view, acc_view;
-        blt_tensor_view_2d(&block_view, (float *)dP.data + sj * E, num_patches, E, dP.backend);
+        blt_tensor_view_2d(&block_view, (float *)dP.data + sj * E, num_patches, E, BLT_DTYPE_FP32, dP.backend);
         if (sj == 0) {
             blt_strided_copy(dP.backend, (float *)dP_pooled.data, E, (const float *)block_view.data, patch_dim,
                              num_patches, E);

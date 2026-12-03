@@ -116,13 +116,13 @@ static void refresh_cross_layer(blt_kv_cache *cache, size_t layer, const blt_cro
 
     blt_tensor block;
     blt_tensor_view_2d(&block, (float *)patch_in_split->data + from_subtoken * cache->embed_dim, num_new_subtokens,
-                       cache->embed_dim, backend);
+                       cache->embed_dim, BLT_DTYPE_FP32, backend);
 
     blt_tensor k_out, v_out;
     blt_tensor_view_2d(&k_out, (float *)cache->cross_k[layer].data + from_subtoken * cache->embed_dim,
-                       num_new_subtokens, cache->embed_dim, backend);
+                       num_new_subtokens, cache->embed_dim, BLT_DTYPE_FP32, backend);
     blt_tensor_view_2d(&v_out, (float *)cache->cross_v[layer].data + from_subtoken * cache->embed_dim,
-                       num_new_subtokens, cache->embed_dim, backend);
+                       num_new_subtokens, cache->embed_dim, BLT_DTYPE_FP32, backend);
 
     blt_matmul(&block, xw->weight_k, &k_out);
     blt_matmul(&block, xw->weight_v, &v_out);
@@ -144,7 +144,8 @@ void blt_kv_cache_refresh_cross(blt_kv_cache *cache, const blt_tensor *patch_in,
                 "blt_kv_cache_refresh_cross: sub-token count exceeds cache capacity");
 
     blt_tensor patch_in_split;
-    blt_tensor_view_2d(&patch_in_split, patch_in->data, num_patches * cache->k, cache->embed_dim, patch_in->backend);
+    blt_tensor_view_2d(&patch_in_split, patch_in->data, num_patches * cache->k, cache->embed_dim, BLT_DTYPE_FP32,
+                       patch_in->backend);
 
     const size_t L = dec->config.num_layers;
     for (size_t l = 0; l < L; l++) {
@@ -272,7 +273,7 @@ void blt_kv_decode_step(blt_kv_cache *cache, const blt_tensor *patch_in, const b
 
     // Split view of patch_in: [num_patches*k, E]
     blt_tensor patch_in_split;
-    blt_tensor_view_2d(&patch_in_split, patch_in->data, total_sub, E, backend);
+    blt_tensor_view_2d(&patch_in_split, patch_in->data, total_sub, E, BLT_DTYPE_FP32, backend);
 
     float *q_full = (float *)blt_arena_alloc(arena, n * E * sizeof(float), sizeof(float));
     blt_tensor combined = blt_tensor_create(arena, (size_t[2]){n, E}, 2, BLT_DTYPE_FP32);
@@ -355,10 +356,10 @@ void blt_kv_decode_step(blt_kv_cache *cache, const blt_tensor *patch_in, const b
             blt_strided_copy(backend, k_head, hd, (const float *)qkv.data + k_off, stride3, n, hd);
 
             blt_tensor q_head_t, q_rot_t, k_head_t, k_rot_t;
-            blt_tensor_view_3d(&q_head_t, q_head, n, 1, hd, backend);
-            blt_tensor_view_3d(&q_rot_t, q_rot, n, 1, hd, backend);
-            blt_tensor_view_3d(&k_head_t, k_head, n, 1, hd, backend);
-            blt_tensor_view_3d(&k_rot_t, k_rot, n, 1, hd, backend);
+            blt_tensor_view_3d(&q_head_t, q_head, n, 1, hd, BLT_DTYPE_FP32, backend);
+            blt_tensor_view_3d(&q_rot_t, q_rot, n, 1, hd, BLT_DTYPE_FP32, backend);
+            blt_tensor_view_3d(&k_head_t, k_head, n, 1, hd, BLT_DTYPE_FP32, backend);
+            blt_tensor_view_3d(&k_rot_t, k_rot, n, 1, hd, BLT_DTYPE_FP32, backend);
             blt_rope_apply(&q_head_t, &rope_cos, &rope_sin, &q_rot_t);
             blt_rope_apply(&k_head_t, &rope_cos, &rope_sin, &k_rot_t);
 

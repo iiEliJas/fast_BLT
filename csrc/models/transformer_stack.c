@@ -199,8 +199,10 @@ blt_transformer_config blt_transformer_stack_call_config(const blt_transformer_s
                 "blt_transformer_stack_call_config: seq_len must be in [1, max_seq_len] (RoPE cache too small)");
 
     size_t half = stack->head_dim / 2;
-    blt_tensor_view_2d(cos_view, stack->rope_cos_cache.data, seq_len, half, stack->rope_cos_cache.backend);
-    blt_tensor_view_2d(sin_view, stack->rope_sin_cache.data, seq_len, half, stack->rope_sin_cache.backend);
+    blt_tensor_view_2d(cos_view, stack->rope_cos_cache.data, seq_len, half, BLT_DTYPE_FP32,
+                       stack->rope_cos_cache.backend);
+    blt_tensor_view_2d(sin_view, stack->rope_sin_cache.data, seq_len, half, BLT_DTYPE_FP32,
+                       stack->rope_sin_cache.backend);
 
     blt_transformer_config cfg = stack->layer_config; // copy shared template
     cfg.attn_config.rope_cos_cache = cos_view;

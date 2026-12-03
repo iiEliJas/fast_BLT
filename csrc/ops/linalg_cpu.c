@@ -152,9 +152,9 @@ void blt_matmul_cpu(const blt_tensor *a, const blt_tensor *b, blt_tensor *out) {
     BLT_REQUIRE(a_fp32 && b_fp32, "matmul: failed to allocate lowp->fp32 temporaries");
 
     blt_tensor a_tmp = {0}, b_tmp = {0};
-    blt_tensor_view_2d(&a_tmp, a_fp32, m, k, BLT_BACKEND_CPU);
+    blt_tensor_view_2d(&a_tmp, a_fp32, m, k, BLT_DTYPE_FP32, BLT_BACKEND_CPU);
     a_tmp.dtype = BLT_DTYPE_FP32;
-    blt_tensor_view_2d(&b_tmp, b_fp32, k, n, BLT_BACKEND_CPU);
+    blt_tensor_view_2d(&b_tmp, b_fp32, k, n, BLT_DTYPE_FP32, BLT_BACKEND_CPU);
     b_tmp.dtype = BLT_DTYPE_FP32;
 
     blt_cast(a, &a_tmp);
