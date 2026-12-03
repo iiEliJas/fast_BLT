@@ -19,10 +19,18 @@ extern "C" {
 // nothing is malloc'd here. Malformed input is fatal (BLT_FATAL) with the
 // byte offset included in the message.
 //
+// Container nesting is capped at BLT_JSON_MAX_DEPTH; deeper input is fatal
+// rather than recursing without bound.
+//
 // Numbers containing '.', 'e' or 'E' parse as FLOAT, otherwise INT.
+// Floating-point conversion is locale-independent: the decimal point is
+// normalized to the active locale before calling strtod.
 // Accessors treat INT and FLOAT interchangeably where a lossless conversion
 // exists (get_float accepts an INT value, get_int truncates a FLOAT value).
 // ==========================================================================
+
+// Maximum nesting depth for objects and arrays.
+#define BLT_JSON_MAX_DEPTH 128
 
 typedef enum {
     BLT_JSON_NULL = 0,

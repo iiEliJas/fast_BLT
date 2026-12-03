@@ -2,6 +2,7 @@
 #include "core/backend.h"
 
 #include <ctype.h>
+#include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@ typedef struct {
     const char *text;
     size_t pos;
     size_t len;
+    size_t depth;
 } json_parser;
 
 static void skip_ws(json_parser *p) {
@@ -199,6 +201,41 @@ static char *parse_string_raw(json_parser *p, size_t *out_len) {
 
 static bool is_number_start(char c) { return c == '-' || (c >= '0' && c <= '9'); }
 
+// strtod honours the current locale's decimal point, but JSON always uses '.'.
+// Normalize the token to the locale's separator before conversion.
+static double parse_double_locale(json_parser *p, const char *token) {
+    const char *dp = localeconv()->decimal_point;
+    char *end = NULL;
+    double value;
+    if (dp == NULL || strcmp(dp, ".") == 0 || strchr(token, '.') == NULL) {
+        value = strtod(token, &end);
+    } else {
+        char buf[256];
+        size_t out = 0;
+        size_t dp_len = strlen(dp);
+        for (const char *s = token; *s != '\0'; s++) {
+            if (*s == '.') {
+                if (out + dp_len >= sizeof(buf)) {
+                    BLT_FATAL("json: number too long to normalize");
+                }
+                memcpy(buf + out, dp, dp_len);
+                out += dp_len;
+            } else {
+                if (out + 1 >= sizeof(buf)) {
+                    BLT_FATAL("json: number too long to normalize");
+                }
+                buf[out++] = *s;
+            }
+        }
+        buf[out] = '\0';
+        value = strtod(buf, &end);
+    }
+    if (end == NULL || *end != '\0') {
+        fail(p, "invalid number");
+    }
+    return value;
+}
+
 static void parse_number(json_parser *p, blt_json_value *out) {
     size_t start = p->pos;
     if (p->pos < p->len && p->text[p->pos] == '-') p->pos++;
@@ -224,10 +261,14 @@ static void parse_number(json_parser *p, blt_json_value *out) {
     tmp[n] = '\0';
     if (is_float) {
         out->type = BLT_JSON_FLOAT;
-        out->float_val = strtod(tmp, NULL);
+        out->float_val = parse_double_locale(p, tmp);
     } else {
+        char *end = NULL;
         out->type = BLT_JSON_INT;
-        out->int_val = (int64_t)strtoll(tmp, NULL, 10);
+        out->int_val = (int64_t)strtoll(tmp, &end, 10);
+        if (end == NULL || *end != '\0') {
+            fail(p, "invalid number");
+        }
     }
 }
 
@@ -338,10 +379,17 @@ static void parse_value(json_parser *p, blt_json_value *out) {
         fail(p, "unexpected end of input");
     }
     char c = p->text[p->pos];
-    if (c == '{') {
-        parse_object(p, out);
-    } else if (c == '[') {
-        parse_array(p, out);
+    if (c == '{' || c == '[') {
+        if (p->depth >= BLT_JSON_MAX_DEPTH) {
+            fail(p, "nesting depth exceeds limit");
+        }
+        p->depth++;
+        if (c == '{') {
+            parse_object(p, out);
+        } else {
+            parse_array(p, out);
+        }
+        p->depth--;
     } else if (c == '"') {
         out->type = BLT_JSON_STRING;
         out->str_val = parse_string_raw(p, &out->str_len);
@@ -373,6 +421,7 @@ blt_json_value *blt_json_parse(blt_arena *arena, const char *text) {
     p.text = text;
     p.len = strlen(text);
     p.pos = 0;
+    p.depth = 0;
 
     blt_json_value *root = alloc_value(arena);
     parse_value(&p, root);
