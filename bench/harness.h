@@ -4,19 +4,34 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/platform.h"
+
 // Benchmark harness — shared, backend-agnostic measurement infrastructure.
 //
 // Used by ablation sweeps (BPB tables), patcher performance, and other benchmarks.
 // Latency samples are collected in seconds (double); the raw timer works in
-// nanoseconds via clock_gettime(CLOCK_MONOTONIC)
+// integer nanoseconds via blt_time_ns().
 
 // ---- Timer ----------------------------------------------------------------
-// Returns elapsed nanoseconds since bench_timer_start() was last called.
-void bench_timer_start(void);
-uint64_t bench_timer_stop_ns(void);
+// Handle-based timer: every measurement owns its start stamp, so nested and
+// interleaved timers are independent (no file-scope state).
+typedef struct {
+    uint64_t start_ns;
+} bench_timer;
 
-// Convenience: seconds since bench_timer_start().
-double bench_timer_stop_sec(void);
+static inline void bench_timer_begin(bench_timer *t) { t->start_ns = blt_time_ns(); }
+
+// Elapsed nanoseconds since bench_timer_begin(). Returns 0 if the clock went
+// backwards (never expected on a monotonic source).
+uint64_t bench_timer_end_ns(bench_timer *t);
+
+// Convenience: elapsed seconds since bench_timer_begin().
+double bench_timer_end_sec(bench_timer *t);
+
+// Throughput in GB/s from a byte count and elapsed seconds.
+static inline double bench_throughput_gbps(size_t bytes, double seconds) {
+    return seconds > 0.0 ? (double)bytes / seconds / 1e9 : 0.0;
+}
 
 // ---- Statistics ------------------------------------------------------------
 typedef struct {

@@ -1,7 +1,7 @@
 #include "models/patcher.h"
 #include "core/allocator.h"
 #include "core/backend.h"
-#include "bench.h"
+#include "harness.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,27 +17,26 @@ typedef struct {
     double min_time;
     double max_time;
     double avg_time;
-} bench_result;
+} patcher_bench_result;
 
-bench_result benchmark_patcher(const blt_tensor *entropy, const blt_patcher_config *config, size_t max_patches) {
+patcher_bench_result benchmark_patcher(const blt_tensor *entropy, const blt_patcher_config *config,
+                                       size_t max_patches) {
     blt_patch_info *patches = (blt_patch_info *)malloc(max_patches * sizeof(blt_patch_info));
     BLT_REQUIRE(patches != NULL, "Failed to allocate patches buffer");
 
     double *times = (double *)malloc(BENCH_ITERATIONS * sizeof(double));
     BLT_REQUIRE(times != NULL, "Failed to allocate times buffer");
 
-    blt_timer timer;
-    blt_timer_init(&timer);
+    bench_timer timer;
 
     for (int i = 0; i < BENCH_WARMUP; ++i) {
         blt_segment_patches(entropy, NULL, patches, max_patches, config);
     }
 
     for (int i = 0; i < BENCH_ITERATIONS; ++i) {
-        blt_timer_start(&timer);
+        bench_timer_begin(&timer);
         blt_segment_patches(entropy, NULL, patches, max_patches, config);
-        blt_timer_stop(&timer);
-        times[i] = blt_timer_elapsed(&timer);
+        times[i] = bench_timer_end_sec(&timer);
     }
 
     double total_time = 0.0;
@@ -53,16 +52,16 @@ bench_result benchmark_patcher(const blt_tensor *entropy, const blt_patcher_conf
     double avg_time = total_time / BENCH_ITERATIONS;
 
     size_t seq_bytes = entropy->numel * sizeof(float);
-    double min_throughput = blt_throughput_gb_per_sec(seq_bytes, max_time);
-    double max_throughput = blt_throughput_gb_per_sec(seq_bytes, min_time);
-    double avg_throughput = blt_throughput_gb_per_sec(seq_bytes, avg_time);
+    double min_throughput = bench_throughput_gbps(seq_bytes, max_time);
+    double max_throughput = bench_throughput_gbps(seq_bytes, min_time);
+    double avg_throughput = bench_throughput_gbps(seq_bytes, avg_time);
 
-    bench_result result = {.min_throughput = min_throughput,
-                           .max_throughput = max_throughput,
-                           .avg_throughput = avg_throughput,
-                           .min_time = min_time,
-                           .max_time = max_time,
-                           .avg_time = avg_time};
+    patcher_bench_result result = {.min_throughput = min_throughput,
+                                   .max_throughput = max_throughput,
+                                   .avg_throughput = avg_throughput,
+                                   .min_time = min_time,
+                                   .max_time = max_time,
+                                   .avg_time = avg_time};
 
     free(patches);
     free(times);
@@ -148,7 +147,7 @@ int main(int argc, char **argv) {
     printf("\n");
 
     printf("Configuration: GLOBAL THRESHOLD\n");
-    bench_result result_global = benchmark_patcher(&entropy_tensor, &config_global, max_patches);
+    patcher_bench_result result_global = benchmark_patcher(&entropy_tensor, &config_global, max_patches);
     printf("  Min throughput: %.3f GB/s\n", result_global.min_throughput);
     printf("  Max throughput: %.3f GB/s\n", result_global.max_throughput);
     printf("  Avg throughput: %.3f GB/s\n", result_global.avg_throughput);
@@ -158,7 +157,7 @@ int main(int argc, char **argv) {
     printf("\n");
 
     printf("Configuration: MONOTONIC THRESHOLD\n");
-    bench_result result_monotonic = benchmark_patcher(&entropy_tensor, &config_monotonic, max_patches);
+    patcher_bench_result result_monotonic = benchmark_patcher(&entropy_tensor, &config_monotonic, max_patches);
     printf("  Min throughput: %.3f GB/s\n", result_monotonic.min_throughput);
     printf("  Max throughput: %.3f GB/s\n", result_monotonic.max_throughput);
     printf("  Avg throughput: %.3f GB/s\n", result_monotonic.avg_throughput);
@@ -168,7 +167,7 @@ int main(int argc, char **argv) {
     printf("\n");
 
     printf("Configuration: BOTH THRESHOLDS\n");
-    bench_result result_both = benchmark_patcher(&entropy_tensor, &config_both, max_patches);
+    patcher_bench_result result_both = benchmark_patcher(&entropy_tensor, &config_both, max_patches);
     printf("  Min throughput: %.3f GB/s\n", result_both.min_throughput);
     printf("  Max throughput: %.3f GB/s\n", result_both.max_throughput);
     printf("  Avg throughput: %.3f GB/s\n", result_both.avg_throughput);

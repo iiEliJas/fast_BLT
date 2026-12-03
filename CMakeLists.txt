@@ -219,7 +219,7 @@ target_link_libraries(entropy_lm_eval PRIVATE blt_core m)
 # -- Benchmarks --------------------------------------------------------------
 add_executable(bench_patcher tests/bench/bench_patcher.c)
 target_include_directories(bench_patcher PRIVATE bench)
-target_link_libraries(bench_patcher PRIVATE blt_core m)
+target_link_libraries(bench_patcher PRIVATE blt_core bench_harness m)
 
 add_executable(bench_harness_selftest tests/bench/bench_harness_selftest.c)
 target_include_directories(bench_harness_selftest PRIVATE ${CMAKE_SOURCE_DIR} bench)

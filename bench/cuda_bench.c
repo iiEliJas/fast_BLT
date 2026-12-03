@@ -100,10 +100,11 @@ static void bench_matmul_cell(blt_arena *arena, size_t n, size_t iters, const ch
     // Warmup (context init, cuBLAS handle/workspace).
     for (size_t i = 0; i < 3; i++) blt_matmul(&a, &b, &c);
 
-    bench_timer_start();
+    bench_timer t;
+    bench_timer_begin(&t);
     for (size_t i = 0; i < iters; i++) blt_matmul(&a, &b, &c);
     backend_sync(&c);
-    const double sec = bench_timer_stop_sec();
+    const double sec = bench_timer_end_sec(&t);
 
     const double tflops = 2.0 * (double)n * n * n * iters / sec / 1e12;
     const double mfu = 100.0 * tflops / PEAK_TFLOPS_CUDA;
@@ -180,7 +181,8 @@ static void bench_matmul_dtype_cell(blt_arena *arena, size_t n, size_t iters, bl
         blt_matmul(&a, &b, &c);
     }
 
-    bench_timer_start();
+    bench_timer t;
+    bench_timer_begin(&t);
     for (size_t i = 0; i < iters; i++) {
 #ifdef BLT_WITH_CUDA
         if (fp8) blt_cuda_scratch_reset();
@@ -188,7 +190,7 @@ static void bench_matmul_dtype_cell(blt_arena *arena, size_t n, size_t iters, bl
         blt_matmul(&a, &b, &c);
     }
     backend_sync(&c);
-    const double sec = bench_timer_stop_sec();
+    const double sec = bench_timer_end_sec(&t);
 
     const double tflops = 2.0 * (double)n * n * n * iters / sec / 1e12;
     const double mfu = 100.0 * tflops / PEAK_TFLOPS_CUDA;
@@ -214,17 +216,18 @@ static void bench_elementwise_cell(blt_arena *arena, size_t n_floats, size_t ite
 
     for (size_t i = 0; i < 3; i++) blt_add(&a, &b, &c);
 
-    bench_timer_start();
+    bench_timer t;
+    bench_timer_begin(&t);
     for (size_t i = 0; i < iters; i++) blt_add(&a, &b, &c);
     backend_sync(&c);
-    const double sec_add = bench_timer_stop_sec();
+    const double sec_add = bench_timer_end_sec(&t);
 
     for (size_t i = 0; i < 3; i++) blt_gelu_forward(&a, &c);
 
-    bench_timer_start();
+    bench_timer_begin(&t);
     for (size_t i = 0; i < iters; i++) blt_gelu_forward(&a, &c);
     backend_sync(&c);
-    const double sec_gelu = bench_timer_stop_sec();
+    const double sec_gelu = bench_timer_end_sec(&t);
 
     // add moves 3 arrays (2R+1W), gelu moves 2 (1R+1W).
     const double gbps_add = 3.0 * 4.0 * (double)n_floats * iters / sec_add / 1e9;
@@ -399,7 +402,8 @@ static void meso_cell(blt_arena *host, blt_arena *arena, size_t seq, size_t iter
     scenario sc;
     scenario_build(&sc, host, arena, scratch, seq, 0);
 
-    bench_timer_start();
+    bench_timer t;
+    bench_timer_begin(&t);
     for (size_t i = 0; i < iters + 2; i++) {
         blt_arena_reset(scratch);
         blt_tensor logits = blt_tensor_create(scratch, (size_t[2]){seq, 256}, 2, BLT_DTYPE_FP32);
@@ -407,17 +411,17 @@ static void meso_cell(blt_arena *host, blt_arena *arena, size_t seq, size_t iter
         if (i < 2) continue;
         blt_model_forward(sc.model, &sc.bytes_in, NULL, sc.patches, sc.num_patches, NULL, 0, &logits, &loss, scratch);
         backend_sync(&logits);
-        if (i == 2) bench_timer_start(); // restart after warmup
+        if (i == 2) bench_timer_begin(&t); // restart after warmup
     }
-    const double sec_fwd = bench_timer_stop_sec() / (double)iters;
+    const double sec_fwd = bench_timer_end_sec(&t) / (double)iters;
 
-    bench_timer_start();
+    bench_timer_begin(&t);
     for (size_t i = 0; i < iters; i++) {
         blt_arena_reset(scratch);
         blt_model_backward(sc.model, &sc.bytes_in, NULL, sc.patches, sc.num_patches, NULL, 0, sc.grad, scratch);
     }
     backend_sync((const blt_tensor *)&sc.model->decoder->lm_head_weight);
-    const double sec_bwd = bench_timer_stop_sec() / (double)iters;
+    const double sec_bwd = bench_timer_end_sec(&t) / (double)iters;
 
     // MFU from the paper FLOPs model: forward counts once, backward ~2x.
     const double fl_per_byte = pipeline_flops_per_byte(seq);
@@ -450,7 +454,8 @@ static void meso_cell_bf16(blt_arena *host, blt_arena *arena, size_t seq, size_t
     scenario sc;
     scenario_build(&sc, host, arena, scratch, seq, 1);
 
-    bench_timer_start();
+    bench_timer t;
+    bench_timer_begin(&t);
     for (size_t i = 0; i < iters + 2; i++) {
         blt_arena_reset(scratch);
         blt_tensor logits = blt_tensor_create(scratch, (size_t[2]){seq, 256}, 2, BLT_DTYPE_FP32);
@@ -458,17 +463,17 @@ static void meso_cell_bf16(blt_arena *host, blt_arena *arena, size_t seq, size_t
         if (i < 2) continue;
         blt_model_forward(sc.model, &sc.bytes_in, NULL, sc.patches, sc.num_patches, NULL, 0, &logits, &loss, scratch);
         backend_sync(&logits);
-        if (i == 2) bench_timer_start();
+        if (i == 2) bench_timer_begin(&t);
     }
-    const double sec_fwd = bench_timer_stop_sec() / (double)iters;
+    const double sec_fwd = bench_timer_end_sec(&t) / (double)iters;
 
-    bench_timer_start();
+    bench_timer_begin(&t);
     for (size_t i = 0; i < iters; i++) {
         blt_arena_reset(scratch);
         blt_model_backward(sc.model, &sc.bytes_in, NULL, sc.patches, sc.num_patches, NULL, 0, sc.grad, scratch);
     }
     backend_sync((const blt_tensor *)&sc.model->decoder->lm_head_weight);
-    const double sec_bwd = bench_timer_stop_sec() / (double)iters;
+    const double sec_bwd = bench_timer_end_sec(&t) / (double)iters;
 
     const double fl_per_byte = pipeline_flops_per_byte(seq);
     const double tflops_fwd = fl_per_byte * (double)seq / sec_fwd / 1e12;
@@ -559,7 +564,8 @@ static void macro_training_cell(blt_arena *host, blt_arena *arena, size_t seq, s
     scenario sc;
     scenario_build_production(&sc, host, arena, scratch, seq);
 
-    bench_timer_start();
+    bench_timer t;
+    bench_timer_begin(&t);
     for (size_t i = 0; i < steps + 2; i++) {
         blt_arena_reset(scratch);
         blt_tensor logits = blt_tensor_create(scratch, (size_t[2]){seq, 256}, 2, BLT_DTYPE_FP32);
@@ -567,10 +573,10 @@ static void macro_training_cell(blt_arena *host, blt_arena *arena, size_t seq, s
         if (i < 2) continue; // warmup, unmeasured
         blt_model_forward(sc.model, &sc.bytes_in, NULL, sc.patches, sc.num_patches, NULL, 0, &logits, &loss, scratch);
         blt_model_backward(sc.model, &sc.bytes_in, NULL, sc.patches, sc.num_patches, NULL, 0, sc.grad, scratch);
-        if (i == 2) bench_timer_start(); // restart after warmup
+        if (i == 2) bench_timer_begin(&t); // restart after warmup
     }
     backend_sync((const blt_tensor *)&sc.model->decoder->lm_head_weight);
-    const double sec_total = bench_timer_stop_sec();
+    const double sec_total = bench_timer_end_sec(&t);
 
     const double tokens_per_s = (double)(seq * steps) / sec_total;
 
@@ -661,7 +667,8 @@ static void macro_generation_cell(blt_arena *arena, const bench_args *a, const c
     uint8_t out[128];
     memcpy(out, prompt, prompt_len);
 
-    bench_timer_start();
+    bench_timer t;
+    bench_timer_begin(&t);
     for (size_t b = 0; b < new_bytes; b++) {
         const size_t total = prompt_len + b;
         size_t nd = 0;
@@ -689,7 +696,7 @@ static void macro_generation_cell(blt_arena *arena, const bench_args *a, const c
         out[prompt_len + b] = (uint8_t)best;
         scratch->offset = 0;
     }
-    const double sec = bench_timer_stop_sec();
+    const double sec = bench_timer_end_sec(&t);
     const double nfe_per_s = (double)new_bytes / sec;
 
     char tag[BENCH_TAG_LEN];

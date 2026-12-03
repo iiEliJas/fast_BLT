@@ -259,7 +259,8 @@ static void run_method(const method_cfg *mc, const blt_model *model, const blt_m
         memset(&st, 0, sizeof(st));
         uint8_t *out = scratch_out[p];
 
-        bench_timer_start();
+        bench_timer t;
+        bench_timer_begin(&t);
         switch (mc->method) {
         case M_GREEDY: {
             // Naive baseline counts: one full pipeline pass per byte.
@@ -299,7 +300,7 @@ static void run_method(const method_cfg *mc, const blt_model *model, const blt_m
             }
             break;
         }
-        lat_samples[p] = bench_timer_stop_sec();
+        lat_samples[p] = bench_timer_end_sec(&t);
 
         // Inference MBU model: weights once per encoder+global and decoder
         // pass, plus prompt/output bytes as I/O. Excludes KV cache growth and
