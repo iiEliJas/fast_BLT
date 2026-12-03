@@ -89,6 +89,11 @@ static inline double blt_throughput_gb_per_sec(size_t bytes, double time_sec) {
 }
 
 static inline blt_bench_stats blt_bench_run(void (*benchmark_fn)(void), size_t iterations, size_t warmup_iterations) {
+    if (iterations == 0) {
+        blt_bench_stats zero = {0};
+        return zero;
+    }
+
     blt_timer timer;
     blt_timer_init(&timer);
 
@@ -121,8 +126,11 @@ static inline blt_bench_stats blt_bench_run(void (*benchmark_fn)(void), size_t i
 
     double avg_time = total_time / iterations;
 
-    blt_bench_stats stats = {min_time = min_time, max_time = max_time, avg_time = avg_time, total_time = total_time,
-                             iterations = iterations};
+    blt_bench_stats stats = {.min_time = min_time,
+                             .max_time = max_time,
+                             .avg_time = avg_time,
+                             .total_time = total_time,
+                             .iterations = iterations};
 
     free(times);
     return stats;
