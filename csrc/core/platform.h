@@ -1,6 +1,7 @@
 // Cross-platform abstractions for Windows/POSIX port
 //
-//   blt_time_sec() monotonic wall-clock seconds (QPC on Win32, clock_gettime on POSIX)
+//   blt_time_ns() monotonic integer nanoseconds (QPC on Win32, clock_gettime on POSIX)
+//   blt_time_sec() monotonic wall-clock seconds, derived from blt_time_ns()
 //   blt_get_temp_dir() platform temp directory path
 //   blt_atomic_begin() / blt_atomic_end() write-then-rename file replacement
 //   BLT_ACCESS / BLT_F_OK / BLT_R_OK / BLT_X_OK portable access() shim
@@ -9,6 +10,7 @@
 #ifndef BLT_PLATFORM_H
 #define BLT_PLATFORM_H
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,13 +32,33 @@
 #define BLT_X_OK 0 // exec-bit meaningless on Windows; 0 = file exists
 #define BLT_DEVNULL "NUL"
 
-static inline double blt_time_sec(void) {
-    static LARGE_INTEGER freq = {0};
-    if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+static INIT_ONCE blt_time_once = INIT_ONCE_STATIC_INIT;
+static LARGE_INTEGER blt_time_freq;
+
+static BOOL CALLBACK blt_time_init(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once;
+    (void)param;
+    (void)ctx;
+    if (!QueryPerformanceFrequency(&blt_time_freq) || blt_time_freq.QuadPart <= 0) {
+        // A zero frequency would divide by zero; treat ticks as nanoseconds.
+        blt_time_freq.QuadPart = 1;
+    }
+    return TRUE;
+}
+
+static inline uint64_t blt_time_ns(void) {
+    InitOnceExecuteOnce(&blt_time_once, blt_time_init, NULL, NULL);
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    return (double)now.QuadPart / (double)freq.QuadPart;
+    const uint64_t freq = (uint64_t)blt_time_freq.QuadPart;
+    const uint64_t ticks = (uint64_t)now.QuadPart;
+    const uint64_t secs = ticks / freq;
+    const uint64_t rem = ticks % freq;
+    // QPC frequencies are small enough that rem * 1e9 fits in uint64_t.
+    return secs * 1000000000ULL + (rem * 1000000000ULL) / freq;
 }
+
+static inline double blt_time_sec(void) { return (double)blt_time_ns() * 1e-9; }
 
 static inline int blt_get_temp_dir(char *buf, size_t len) {
     DWORD n = GetTempPathA((DWORD)len, buf);
@@ -57,11 +79,13 @@ static inline int blt_get_temp_dir(char *buf, size_t len) {
 #define BLT_X_OK X_OK
 #define BLT_DEVNULL "/dev/null"
 
-static inline double blt_time_sec(void) {
+static inline uint64_t blt_time_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
+
+static inline double blt_time_sec(void) { return (double)blt_time_ns() * 1e-9; }
 
 static inline int blt_get_temp_dir(char *buf, size_t len) {
     const char *tmp = getenv("TMPDIR");

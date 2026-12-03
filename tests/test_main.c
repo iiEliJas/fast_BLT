@@ -46,6 +46,7 @@ int main(void) {
         {"decode select sampling", run_decode_select_tests},
         {"patch capacity consistency", run_patch_capacity_consistency_tests},
         {"device info table", run_device_info_tests},
+        {"platform time", run_platform_time_tests},
     };
 
     const test_case model_tests[] = {
