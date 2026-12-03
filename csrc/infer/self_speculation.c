@@ -296,7 +296,7 @@ static uint8_t prefill_argmax(draft_ctx *d, const blt_model_enc_out *enc, const 
     }
 
     blt_tensor last_row;
-    blt_tensor_view_2d(&last_row, (float *)logits.data + (n - 1) * V, 1, V, logits.backend);
+    blt_tensor_view_2d(&last_row, (float *)logits.data + (n - 1) * V, 1, V, BLT_DTYPE_FP32, logits.backend);
     uint32_t ids[1];
     blt_argmax_rows(&last_row, ids);
     return argmax_byte_host(ids);

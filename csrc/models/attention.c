@@ -151,12 +151,12 @@ void blt_multihead_attention(const blt_tensor *input, const blt_tensor *weight_q
 
     {
         blt_tensor zt;
-        blt_tensor_view_2d(&zt, combined_data, combined_numel, 1, input->backend);
+        blt_tensor_view_2d(&zt, combined_data, combined_numel, 1, BLT_DTYPE_FP32, input->backend);
         zero_tensor(&zt);
     }
 
     blt_tensor qkv_tensor;
-    blt_tensor_view_2d(&qkv_tensor, qkv_data, seq_len, 3 * embed_dim, input->backend);
+    blt_tensor_view_2d(&qkv_tensor, qkv_data, seq_len, 3 * embed_dim, BLT_DTYPE_FP32, input->backend);
     blt_matmul(input, weight_qkv, &qkv_tensor);
 
     if (config->use_rope) {
@@ -179,8 +179,8 @@ void blt_multihead_attention(const blt_tensor *input, const blt_tensor *weight_q
             float *rope_cos_data = (float *)blt_arena_alloc(arena, seq_len * half * sizeof(float), sizeof(float));
             float *rope_sin_data = (float *)blt_arena_alloc(arena, seq_len * half * sizeof(float), sizeof(float));
 
-            blt_tensor_view_2d(&computed_cos_t, rope_cos_data, seq_len, half, input->backend);
-            blt_tensor_view_2d(&computed_sin_t, rope_sin_data, seq_len, half, input->backend);
+            blt_tensor_view_2d(&computed_cos_t, rope_cos_data, seq_len, half, BLT_DTYPE_FP32, input->backend);
+            blt_tensor_view_2d(&computed_sin_t, rope_sin_data, seq_len, half, BLT_DTYPE_FP32, input->backend);
 
             blt_rope_config rope_config = {.theta = config->rope_theta, .head_dim = head_dim};
             blt_rope_precompute(seq_len, &rope_config, &computed_cos_t, &computed_sin_t);
@@ -206,7 +206,7 @@ void blt_multihead_attention(const blt_tensor *input, const blt_tensor *weight_q
     }
 
     blt_tensor combined_tensor;
-    blt_tensor_view_2d(&combined_tensor, combined_data, seq_len, embed_dim, input->backend);
+    blt_tensor_view_2d(&combined_tensor, combined_data, seq_len, embed_dim, BLT_DTYPE_FP32, input->backend);
     blt_matmul(&combined_tensor, weight_proj, output);
 }
 
@@ -234,12 +234,12 @@ static void attn_bwd_recompute_forward(const blt_tensor *input, const blt_tensor
     cache->lse_all = (float *)blt_arena_alloc(arena, lse_numel * sizeof(float), sizeof(float));
     {
         blt_tensor zt;
-        blt_tensor_view_2d(&zt, cache->combined_data, combined_numel, 1, input->backend);
+        blt_tensor_view_2d(&zt, cache->combined_data, combined_numel, 1, BLT_DTYPE_FP32, input->backend);
         zero_tensor(&zt);
     }
 
     blt_tensor qkv_tensor;
-    blt_tensor_view_2d(&qkv_tensor, cache->qkv_data, seq_len, 3 * embed_dim, input->backend);
+    blt_tensor_view_2d(&qkv_tensor, cache->qkv_data, seq_len, 3 * embed_dim, BLT_DTYPE_FP32, input->backend);
     blt_matmul(input, weight_qkv, &qkv_tensor);
 
     *out_rope_cos = NULL;
@@ -263,8 +263,8 @@ static void attn_bwd_recompute_forward(const blt_tensor *input, const blt_tensor
         } else {
             float *rope_cos_data = (float *)blt_arena_alloc(arena, seq_len * half * sizeof(float), sizeof(float));
             float *rope_sin_data = (float *)blt_arena_alloc(arena, seq_len * half * sizeof(float), sizeof(float));
-            blt_tensor_view_2d(&computed_cos_t, rope_cos_data, seq_len, half, input->backend);
-            blt_tensor_view_2d(&computed_sin_t, rope_sin_data, seq_len, half, input->backend);
+            blt_tensor_view_2d(&computed_cos_t, rope_cos_data, seq_len, half, BLT_DTYPE_FP32, input->backend);
+            blt_tensor_view_2d(&computed_sin_t, rope_sin_data, seq_len, half, BLT_DTYPE_FP32, input->backend);
             blt_rope_config rope_config = {.theta = config->rope_theta, .head_dim = head_dim};
             blt_rope_precompute(seq_len, &rope_config, &computed_cos_t, &computed_sin_t);
             rope_cos_t = &computed_cos_t;
@@ -333,11 +333,11 @@ void blt_multihead_attention_backward(const blt_tensor *input, const blt_tensor 
                                &rope_cos_t, &rope_sin_t);
 
     blt_tensor combined_tensor;
-    blt_tensor_view_2d(&combined_tensor, cache.combined_data, seq_len, embed_dim, input->backend);
+    blt_tensor_view_2d(&combined_tensor, cache.combined_data, seq_len, embed_dim, BLT_DTYPE_FP32, input->backend);
 
     float *grad_combined_data = (float *)blt_arena_alloc(arena, seq_len * embed_dim * sizeof(float), sizeof(float));
     blt_tensor grad_combined_tensor;
-    blt_tensor_view_2d(&grad_combined_tensor, grad_combined_data, seq_len, embed_dim, input->backend);
+    blt_tensor_view_2d(&grad_combined_tensor, grad_combined_data, seq_len, embed_dim, BLT_DTYPE_FP32, input->backend);
 
     blt_matmul_backward(&combined_tensor, weight_proj, grad_out, &grad_combined_tensor, grad_weight_proj);
 
@@ -345,7 +345,7 @@ void blt_multihead_attention_backward(const blt_tensor *input, const blt_tensor 
     float *grad_qkv_data = (float *)blt_arena_alloc(arena, seq_len * qkv_stride * sizeof(float), sizeof(float));
     {
         blt_tensor zt;
-        blt_tensor_view_2d(&zt, grad_qkv_data, seq_len * qkv_stride, 1, input->backend);
+        blt_tensor_view_2d(&zt, grad_qkv_data, seq_len * qkv_stride, 1, BLT_DTYPE_FP32, input->backend);
         zero_tensor(&zt);
     }
 
@@ -411,6 +411,6 @@ void blt_multihead_attention_backward(const blt_tensor *input, const blt_tensor 
     }
 
     blt_tensor grad_qkv_tensor;
-    blt_tensor_view_2d(&grad_qkv_tensor, grad_qkv_data, seq_len, 3 * embed_dim, input->backend);
+    blt_tensor_view_2d(&grad_qkv_tensor, grad_qkv_data, seq_len, 3 * embed_dim, BLT_DTYPE_FP32, input->backend);
     blt_matmul_backward(input, weight_qkv, &grad_qkv_tensor, grad_input, grad_weight_qkv);
 }

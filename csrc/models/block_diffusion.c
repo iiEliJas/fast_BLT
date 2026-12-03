@@ -203,7 +203,7 @@ static void diff_ctx_build(diff_ctx *c, const blt_local_decoder *model, const bl
     };
     blt_build_block_diffusion_mask(&mc, &c->self_mask, arena);
 
-    blt_tensor_view_2d(&c->patch_in_split, patch_in->data, num_patches * c->k, c->E, patch_in->backend);
+    blt_tensor_view_2d(&c->patch_in_split, patch_in->data, num_patches * c->k, c->E, BLT_DTYPE_FP32, patch_in->backend);
 }
 
 static void diff_cross_config(const diff_ctx *c, size_t num_patches, blt_cross_attention_config *xc,
@@ -267,10 +267,10 @@ static void diffusion_self_attention(const diff_ctx *c, const blt_transformer_we
         const size_t k_off = E + h * hd;
         blt_strided_copy(normed1->backend, q_head, hd, qkv_data + q_off, stride3, S, hd);
         blt_strided_copy(normed1->backend, k_head, hd, qkv_data + k_off, stride3, S, hd);
-        blt_tensor_view_3d(&q_head_t, q_head, S, 1, hd, normed1->backend);
-        blt_tensor_view_3d(&q_rot_t, q_rot, S, 1, hd, normed1->backend);
-        blt_tensor_view_3d(&k_head_t, k_head, S, 1, hd, normed1->backend);
-        blt_tensor_view_3d(&k_rot_t, k_rot, S, 1, hd, normed1->backend);
+        blt_tensor_view_3d(&q_head_t, q_head, S, 1, hd, BLT_DTYPE_FP32, normed1->backend);
+        blt_tensor_view_3d(&q_rot_t, q_rot, S, 1, hd, BLT_DTYPE_FP32, normed1->backend);
+        blt_tensor_view_3d(&k_head_t, k_head, S, 1, hd, BLT_DTYPE_FP32, normed1->backend);
+        blt_tensor_view_3d(&k_rot_t, k_rot, S, 1, hd, BLT_DTYPE_FP32, normed1->backend);
         blt_rope_apply(&q_head_t, &c->rope_cos, &c->rope_sin, &q_rot_t);
         blt_rope_apply(&k_head_t, &c->rope_cos, &c->rope_sin, &k_rot_t);
         blt_strided_copy(normed1->backend, qkv_data + q_off, stride3, q_rot, hd, S, hd);
@@ -284,7 +284,7 @@ static void diffusion_self_attention(const diff_ctx *c, const blt_transformer_we
     float *combined = (float *)blt_arena_alloc(arena, S * E * sizeof(float), sizeof(float));
     {
         blt_tensor zt;
-        blt_tensor_view_2d(&zt, combined, S, E, normed1->backend);
+        blt_tensor_view_2d(&zt, combined, S, E, BLT_DTYPE_FP32, normed1->backend);
         zero_tensor(&zt);
     }
 
@@ -318,7 +318,7 @@ static void diffusion_self_attention(const diff_ctx *c, const blt_transformer_we
         blt_attention_head_core(normed1->backend, &a);
     }
 
-    blt_tensor_view_2d(combined_out, combined, S, E, normed1->backend);
+    blt_tensor_view_2d(combined_out, combined, S, E, BLT_DTYPE_FP32, normed1->backend);
     blt_matmul(combined_out, w->attn_proj_w, attn_out);
 }
 
@@ -436,7 +436,7 @@ void blt_local_decoder_forward_diffusion(const blt_local_decoder *model, const b
         // When targets is provided (N+1 bytes), use c.N rows (all clean positions)
         // When targets is NULL, use c.N - 1 rows (legacy behavior)
         const size_t clean_rows = (targets != NULL) ? c.N : c.N - 1;
-        blt_tensor_view_2d(&logits_view, logits.data, clean_rows, c.V, logits.backend);
+        blt_tensor_view_2d(&logits_view, logits.data, clean_rows, c.V, BLT_DTYPE_FP32, logits.backend);
 
         blt_tensor targets_t;
         if (targets != NULL) {
@@ -454,7 +454,8 @@ void blt_local_decoder_forward_diffusion(const blt_local_decoder *model, const b
         if (batch->clean_sum) loss *= (float)clean_rows;
         if (targets != NULL && batch->last_row_scale != 1.0f) {
             blt_tensor last_row_view;
-            blt_tensor_view_2d(&last_row_view, (float *)logits.data + (c.N - 1) * c.V, 1, c.V, logits.backend);
+            blt_tensor_view_2d(&last_row_view, (float *)logits.data + (c.N - 1) * c.V, 1, c.V, BLT_DTYPE_FP32,
+                               logits.backend);
             blt_tensor last_target;
             view_1d_offset(&last_target, targets, c.N, 1);
             size_t one_shape[1] = {1};
@@ -532,7 +533,7 @@ void blt_local_decoder_backward_diffusion(const blt_local_decoder *model, const 
     if (c.N >= 2) {
         blt_tensor logits_view;
         const size_t clean_rows = (targets != NULL) ? c.N : c.N - 1;
-        blt_tensor_view_2d(&logits_view, logits.data, clean_rows, c.V, logits.backend);
+        blt_tensor_view_2d(&logits_view, logits.data, clean_rows, c.V, BLT_DTYPE_FP32, logits.backend);
 
         blt_tensor targets_t;
         if (targets != NULL) {
@@ -549,7 +550,8 @@ void blt_local_decoder_backward_diffusion(const blt_local_decoder *model, const 
         if (batch->clean_sum) blt_scale(&grad_view, (float)clean_rows);
         if (targets != NULL && batch->last_row_scale != 1.0f) {
             blt_tensor last_grad_view;
-            blt_tensor_view_2d(&last_grad_view, (float *)grad_view.data + (c.N - 1) * c.V, 1, c.V, grad_view.backend);
+            blt_tensor_view_2d(&last_grad_view, (float *)grad_view.data + (c.N - 1) * c.V, 1, c.V, BLT_DTYPE_FP32,
+                               grad_view.backend);
             blt_scale(&last_grad_view, batch->last_row_scale);
         }
         blt_strided_copy(grad_view.backend, (float *)grad_logits.data, c.V, (const float *)grad_view.data, c.V,
@@ -591,7 +593,7 @@ void blt_local_decoder_backward_diffusion(const blt_local_decoder *model, const 
                 grow_host[v] = inv_t * (p - (v == (size_t)tgt ? 1.0f : 0.0f));
             }
             blt_tensor row_view;
-            blt_tensor_view_2d(&row_view, gl + row * c.V, 1, c.V, logits.backend);
+            blt_tensor_view_2d(&row_view, gl + row * c.V, 1, c.V, BLT_DTYPE_FP32, logits.backend);
             blt_tensor_upload(&row_view, grow_host, c.V * sizeof(float));
         }
         free(logits_host);
@@ -752,13 +754,13 @@ void blt_local_decoder_backward_diffusion(const blt_local_decoder *model, const 
     if (d0_mode == BLT_D0_LEARNED) {
         // Scatter block-row D0 gradients into the token table (dispatched).
         blt_tensor tailg;
-        blt_tensor_view_2d(&tailg, (float *)dh.data + c.N * c.E, c.R, c.E, dh.backend);
+        blt_tensor_view_2d(&tailg, (float *)dh.data + c.N * c.E, c.R, c.E, BLT_DTYPE_FP32, dh.backend);
         blt_indexed_row_scatter_add(&grad->d0_embed_grad, batch->tokens, &tailg, 1.0f);
     }
 
     // Reinterpret dP_split back as [num_patches, patch_dim]
     blt_tensor dP;
-    blt_tensor_view_2d(&dP, dP_split.data, num_patches, c.pdim, dP_split.backend);
+    blt_tensor_view_2d(&dP, dP_split.data, num_patches, c.pdim, BLT_DTYPE_FP32, dP_split.backend);
     blt_strided_copy(dP.backend, (float *)grad_patch_in->data, num_patches * c.pdim, (const float *)dP.data,
                      num_patches * c.pdim, 1, num_patches * c.pdim);
 }

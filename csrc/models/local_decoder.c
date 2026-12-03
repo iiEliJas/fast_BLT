@@ -115,8 +115,10 @@ static ld_context make_context(const blt_local_decoder *model, size_t seq_len, s
 
     size_t head_dim = E / model->config.num_heads;
     size_t half = head_dim / 2;
-    blt_tensor_view_2d(&ctx.rope_cos_view, model->rope_cos_cache.data, seq_len, half, model->rope_cos_cache.backend);
-    blt_tensor_view_2d(&ctx.rope_sin_view, model->rope_sin_cache.data, seq_len, half, model->rope_sin_cache.backend);
+    blt_tensor_view_2d(&ctx.rope_cos_view, model->rope_cos_cache.data, seq_len, half, BLT_DTYPE_FP32,
+                       model->rope_cos_cache.backend);
+    blt_tensor_view_2d(&ctx.rope_sin_view, model->rope_sin_cache.data, seq_len, half, BLT_DTYPE_FP32,
+                       model->rope_sin_cache.backend);
 
     return ctx;
 }
@@ -314,7 +316,7 @@ void blt_local_decoder_forward_ext(const blt_local_decoder *model, const blt_ten
     setup_kv_split_mask(&cross_config, &split_mask_cfg, num_patches, k, &ctx);
 
     blt_tensor patch_in_split;
-    blt_tensor_view_2d(&patch_in_split, patch_in->data, num_patches * k, E, patch_in->backend);
+    blt_tensor_view_2d(&patch_in_split, patch_in->data, num_patches * k, E, BLT_DTYPE_FP32, patch_in->backend);
 
     size_t byte_shape[2] = {seq_len, E};
 
@@ -339,7 +341,7 @@ void blt_local_decoder_forward_ext(const blt_local_decoder *model, const blt_ten
             // memory space for the table.
             blt_tensor table_view;
             blt_tensor_view_2d(&table_view, model->d0_embed_weight.data, model->d0_embed_weight.numel / E, E,
-                               model->d0_embed_weight.backend);
+                               BLT_DTYPE_FP32, model->d0_embed_weight.backend);
             blt_embedding_lookup(&table_view, d0_opts->d0_extra_tokens, &extra);
             blt_strided_copy(extra.backend, (float *)d.data + num_hfinal_rows * E, E, (const float *)extra.data, E,
                              n_extra, E);
@@ -379,7 +381,7 @@ void blt_local_decoder_forward_ext(const blt_local_decoder *model, const blt_ten
     if (loss_out != NULL) {
         const blt_tensor *ce_targets = (targets != NULL) ? targets : bytes_in;
         blt_tensor logits_view;
-        blt_tensor_view_2d(&logits_view, logits_out->data, seq_len - 1, V, logits_out->backend);
+        blt_tensor_view_2d(&logits_view, logits_out->data, seq_len - 1, V, BLT_DTYPE_FP32, logits_out->backend);
 
         blt_tensor targets_view;
         view_1d_offset(&targets_view, ce_targets, 1, seq_len - 1);
@@ -444,7 +446,7 @@ void blt_local_decoder_backward(const blt_local_decoder *model, const blt_tensor
     setup_kv_split_mask(&cross_config, &split_mask_cfg, num_patches, k, &ctx);
 
     blt_tensor patch_in_split;
-    blt_tensor_view_2d(&patch_in_split, patch_in->data, num_patches * k, E, patch_in->backend);
+    blt_tensor_view_2d(&patch_in_split, patch_in->data, num_patches * k, E, BLT_DTYPE_FP32, patch_in->backend);
 
     size_t byte_shape[2] = {seq_len, E};
     size_t logits_shape[2] = {seq_len, V};
@@ -493,7 +495,7 @@ void blt_local_decoder_backward(const blt_local_decoder *model, const blt_tensor
     blt_matmul(&d[L], blt_local_decoder_lm_head(model), &logits);
 
     blt_tensor logits_view;
-    blt_tensor_view_2d(&logits_view, logits.data, seq_len - 1, V, logits.backend);
+    blt_tensor_view_2d(&logits_view, logits.data, seq_len - 1, V, BLT_DTYPE_FP32, logits.backend);
 
     const blt_tensor *ce_targets = (targets != NULL) ? targets : bytes_in;
     blt_tensor targets_view;
@@ -567,7 +569,7 @@ void blt_local_decoder_backward(const blt_local_decoder *model, const blt_tensor
                      1, seq_len * E);
 
     blt_tensor dP;
-    blt_tensor_view_2d(&dP, dP_split.data, num_patches, patch_dim, dP_split.backend);
+    blt_tensor_view_2d(&dP, dP_split.data, num_patches, patch_dim, BLT_DTYPE_FP32, dP_split.backend);
     blt_strided_copy(dP.backend, (float *)grad_patch_in->data, num_patches * patch_dim, (const float *)dP.data,
                      num_patches * patch_dim, 1, num_patches * patch_dim);
 }

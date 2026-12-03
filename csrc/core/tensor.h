@@ -45,8 +45,14 @@ void view_1d(blt_tensor *view, void *data, size_t len, blt_dtype dtype, blt_back
 // Creates a 1D view of `len` elements starting `offset_elems` elements into
 // src's data (dtype/backend inherited from src).
 void view_1d_offset(blt_tensor *view, const blt_tensor *src, size_t offset_elems, size_t len);
-void blt_tensor_view_2d(blt_tensor *t, void *data, size_t rows, size_t cols, blt_backend backend);
-void blt_tensor_view_3d(blt_tensor *t, void *data, size_t d0, size_t d1, size_t d2, blt_backend backend);
+// General dtype-aware view constructor. Zeroes the descriptor, validates
+// ndim, and fills shape/strides/numel for a row-major view.
+void blt_tensor_view_nd(blt_tensor *t, void *data, size_t ndim, const size_t *shape, blt_dtype dtype,
+                        blt_backend backend);
+// 2D/3D convenience wrappers around blt_tensor_view_nd. The dtype is explicit.
+void blt_tensor_view_2d(blt_tensor *t, void *data, size_t rows, size_t cols, blt_dtype dtype, blt_backend backend);
+void blt_tensor_view_3d(blt_tensor *t, void *data, size_t d0, size_t d1, size_t d2, blt_dtype dtype,
+                        blt_backend backend);
 
 void zero_tensor(blt_tensor *t);
 
