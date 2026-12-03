@@ -43,7 +43,14 @@ static inline int blt_dtype_is_fp8(blt_dtype dtype) {
     return dtype == BLT_DTYPE_FP8_E4M3 || dtype == BLT_DTYPE_FP8_E5M2;
 }
 
-static inline int blt_dtype_is_fp16(blt_dtype dtype) { return dtype == BLT_DTYPE_BF16 || dtype == BLT_DTYPE_FP16; }
+static inline int blt_dtype_is_bf16(blt_dtype dtype) { return dtype == BLT_DTYPE_BF16; }
+
+static inline int blt_dtype_is_fp16(blt_dtype dtype) { return dtype == BLT_DTYPE_FP16; }
+
+// True for both IEEE FP16 and BF16 (16-bit float formats).
+static inline int blt_dtype_is_16bit_float(blt_dtype dtype) {
+    return blt_dtype_is_bf16(dtype) || blt_dtype_is_fp16(dtype);
+}
 
 // Short name for logs and CLI errors.
 static inline const char *blt_dtype_name(blt_dtype dtype) {
