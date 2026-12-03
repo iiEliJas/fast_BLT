@@ -2,26 +2,32 @@
 
 #include "core/backend.h"
 
+#include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <math.h>
 
-#include "core/platform.h"
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 // Timer
 
-static double bench_ts_start;
-
-void bench_timer_start(void) { bench_ts_start = blt_time_sec(); }
-
-uint64_t bench_timer_stop_ns(void) {
-    double elapsed = blt_time_sec() - bench_ts_start;
-    return (uint64_t)(elapsed * 1e9);
+uint64_t bench_timer_end_ns(bench_timer *t) {
+    const uint64_t now = blt_time_ns();
+    return now >= t->start_ns ? now - t->start_ns : 0;
 }
 
-double bench_timer_stop_sec(void) { return (double)bench_timer_stop_ns() / 1e9; }
+double bench_timer_end_sec(bench_timer *t) { return (double)bench_timer_end_ns(t) * 1e-9; }
 
 // Statistics
 
@@ -112,65 +118,188 @@ void bench_result_add_metric(bench_result *r, const char *key, double value) {
 // Collection
 
 void bench_collect_samples(bench_fn fn, void *arg, size_t warmup, size_t iterations, double *samples) {
-    bench_timer_start();
+    bench_timer t;
+    bench_timer_begin(&t);
     fn(arg);
-    bench_timer_stop_ns();
+    bench_timer_end_ns(&t);
 
     for (size_t i = 0; i < warmup; ++i) {
         fn(arg);
     }
 
     for (size_t i = 0; i < iterations; ++i) {
-        bench_timer_start();
+        bench_timer_begin(&t);
         fn(arg);
-        samples[i] = bench_timer_stop_sec();
+        samples[i] = bench_timer_end_sec(&t);
     }
 }
 
 // JSONL output
 
-int bench_write_json(const char *path, const bench_result *r) {
-    FILE *f = fopen(path, "a");
-    if (f == NULL) return -1;
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} bench_buf;
 
-    time_t now = time(NULL);
+static int bench_buf_reserve(bench_buf *b, size_t extra) {
+    if (b->len + extra + 1 <= b->cap) return 0;
+    size_t ncap = b->cap ? b->cap : 256;
+    while (ncap < b->len + extra + 1) ncap *= 2;
+    char *nd = (char *)realloc(b->data, ncap);
+    if (nd == NULL) return -1;
+    b->data = nd;
+    b->cap = ncap;
+    return 0;
+}
 
-    if (fprintf(f, "{\"timestamp\":%lld,\"phase\":\"%s\",\"name\":\"%s\",\"tag\":\"%s\",", (long long)now, r->phase,
-                r->name, r->tag) < 0) {
-        fclose(f);
+static int bench_buf_append(bench_buf *b, const char *s, size_t n) {
+    if (bench_buf_reserve(b, n) != 0) return -1;
+    memcpy(b->data + b->len, s, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+    return 0;
+}
+
+static int bench_buf_append_str(bench_buf *b, const char *s) { return bench_buf_append(b, s, strlen(s)); }
+
+static int bench_buf_appendf(bench_buf *b, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    va_list ap2;
+    va_copy(ap2, ap);
+    const int need = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (need < 0) {
+        va_end(ap2);
         return -1;
     }
-
-    if (fprintf(f,
-                "\"latency\":{\"n\":%zu,\"mean\":%.9e,\"stddev\":%.9e,"
-                "\"min\":%.9e,\"max\":%.9e,\"p50\":%.9e,\"p90\":%.9e,\"p99\":%.9e}",
-                r->latency.n, r->latency.mean, r->latency.stddev, r->latency.min, r->latency.max, r->latency.p50,
-                r->latency.p90, r->latency.p99) < 0) {
-        fclose(f);
+    if (bench_buf_reserve(b, (size_t)need) != 0) {
+        va_end(ap2);
         return -1;
     }
+    vsnprintf(b->data + b->len, b->cap - b->len, fmt, ap2);
+    va_end(ap2);
+    b->len += (size_t)need;
+    return 0;
+}
 
-    if (fputc(',', f) == EOF) {
-        fclose(f);
-        return -1;
-    }
-
-    if (fprintf(f, "\"metrics\":{") < 0) {
-        fclose(f);
-        return -1;
-    }
-    for (size_t i = 0; i < r->num_metrics; ++i) {
-        const char *sep = (i > 0) ? "," : "";
-        if (fprintf(f, "%s\"%s\":%.9e", sep, r->metrics[i].key, r->metrics[i].value) < 0) {
-            fclose(f);
-            return -1;
+// Appends a JSON string body with all reserved characters escaped. Control
+// bytes below 0x20 become \u00XX; everything else is copied verbatim.
+static int bench_buf_append_escaped(bench_buf *b, const char *s) {
+    if (s == NULL) s = "";
+    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; ++p) {
+        switch (*p) {
+        case '"':
+            if (bench_buf_append_str(b, "\\\"") != 0) return -1;
+            break;
+        case '\\':
+            if (bench_buf_append_str(b, "\\\\") != 0) return -1;
+            break;
+        case '\n':
+            if (bench_buf_append_str(b, "\\n") != 0) return -1;
+            break;
+        case '\r':
+            if (bench_buf_append_str(b, "\\r") != 0) return -1;
+            break;
+        case '\t':
+            if (bench_buf_append_str(b, "\\t") != 0) return -1;
+            break;
+        case '\b':
+            if (bench_buf_append_str(b, "\\b") != 0) return -1;
+            break;
+        case '\f':
+            if (bench_buf_append_str(b, "\\f") != 0) return -1;
+            break;
+        default:
+            if (*p < 0x20) {
+                char esc[8];
+                snprintf(esc, sizeof(esc), "\\u%04X", (unsigned)*p);
+                if (bench_buf_append_str(b, esc) != 0) return -1;
+            } else {
+                const char c = (char)*p;
+                if (bench_buf_append(b, &c, 1) != 0) return -1;
+            }
+            break;
         }
     }
-    if (fprintf(f, "}}\n") < 0) {
-        fclose(f);
-        return -1;
+    return 0;
+}
+
+int bench_write_json(const char *path, const bench_result *r) {
+    bench_buf b;
+    memset(&b, 0, sizeof(b));
+    int rc = -1;
+    const time_t now = time(NULL);
+
+    if (bench_buf_appendf(&b, "{\"timestamp\":%lld,\"phase\":\"", (long long)now) != 0) goto done;
+    if (bench_buf_append_escaped(&b, r->phase) != 0) goto done;
+    if (bench_buf_append_str(&b, "\",\"name\":\"") != 0) goto done;
+    if (bench_buf_append_escaped(&b, r->name) != 0) goto done;
+    if (bench_buf_append_str(&b, "\",\"tag\":\"") != 0) goto done;
+    if (bench_buf_append_escaped(&b, r->tag) != 0) goto done;
+    if (bench_buf_append_str(&b, "\",") != 0) goto done;
+
+    if (bench_buf_appendf(&b,
+                          "\"latency\":{\"n\":%zu,\"mean\":%.9e,\"stddev\":%.9e,"
+                          "\"min\":%.9e,\"max\":%.9e,\"p50\":%.9e,\"p90\":%.9e,\"p99\":%.9e}",
+                          r->latency.n, r->latency.mean, r->latency.stddev, r->latency.min, r->latency.max,
+                          r->latency.p50, r->latency.p90, r->latency.p99) != 0) {
+        goto done;
     }
 
-    if (fclose(f) != 0) return -1;
-    return 0;
+    if (bench_buf_append_str(&b, ",\"metrics\":{") != 0) goto done;
+    for (size_t i = 0; i < r->num_metrics; ++i) {
+        if (i > 0 && bench_buf_append_str(&b, ",") != 0) goto done;
+        if (bench_buf_append_str(&b, "\"") != 0) goto done;
+        if (bench_buf_append_escaped(&b, r->metrics[i].key) != 0) goto done;
+        if (bench_buf_appendf(&b, "\":%.9e", r->metrics[i].value) != 0) goto done;
+    }
+    if (bench_buf_append_str(&b, "}}\n") != 0) goto done;
+
+    // The record is fully built; append it with one locked write so concurrent
+    // writers cannot interleave a partial line.
+#ifdef _WIN32
+    {
+        const int fd = _open(path, _O_WRONLY | _O_CREAT | _O_APPEND | _O_BINARY, _S_IREAD | _S_IWRITE);
+        if (fd < 0) goto done;
+        size_t off = 0;
+        while (off < b.len) {
+            const int n = _write(fd, b.data + off, (unsigned int)(b.len - off));
+            if (n <= 0) {
+                _close(fd);
+                goto done;
+            }
+            off += (size_t)n;
+        }
+        if (_close(fd) != 0) goto done;
+    }
+#else
+    {
+        const int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+        if (fd < 0) goto done;
+        if (flock(fd, LOCK_EX) != 0) {
+            close(fd);
+            goto done;
+        }
+        size_t off = 0;
+        while (off < b.len) {
+            const ssize_t n = write(fd, b.data + off, b.len - off);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                flock(fd, LOCK_UN);
+                close(fd);
+                goto done;
+            }
+            off += (size_t)n;
+        }
+        flock(fd, LOCK_UN);
+        if (close(fd) != 0) goto done;
+    }
+#endif
+
+    rc = 0;
+done:
+    free(b.data);
+    return rc;
 }
