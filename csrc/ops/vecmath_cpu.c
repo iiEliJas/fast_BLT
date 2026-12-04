@@ -1,5 +1,6 @@
 #include "ops/vecmath.h"
 #include "core/backend.h"
+#include "core/rng.h"
 
 #include <math.h>
 
@@ -61,21 +62,15 @@ void blt_strided_copy_cpu(blt_backend backend, float *dst, size_t dst_stride, co
     }
 }
 
-static float rng_uniform_u64(uint64_t *state, float scale) {
-    uint64_t x = *state;
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    *state = x;
-    return (((float)(x >> 40) / 16777216.0f) * 2.0f - 1.0f) * scale;
-}
-
 void blt_fill_uniform_cpu(blt_backend backend, float *data, size_t n, uint64_t *rng_state) {
     (void)backend;
     BLT_REQUIRE(backend == BLT_BACKEND_CPU, "blt_fill_uniform: CPU implementation called with non-CPU backend");
+    const uint64_t seed = *rng_state;
     for (size_t i = 0; i < n; ++i) {
-        data[i] = rng_uniform_u64(rng_state, 1.0f);
+        const uint64_t state = seed + ((uint64_t)i + 1) * BLT_SPLITMIX64_GOLDEN;
+        data[i] = blt_splitmix64_uniform_f32(blt_splitmix64_mix(state));
     }
+    *rng_state = seed + (uint64_t)n * BLT_SPLITMIX64_GOLDEN;
 }
 
 void blt_fill_constant_cpu(blt_backend backend, float *data, size_t n, float v) {

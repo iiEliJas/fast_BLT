@@ -1,5 +1,6 @@
 #include "ops/vecmath.h"
 #include "core/backend.h"
+#include "core/rng.h"
 
 #include <cuda_runtime.h>
 #include <math.h>
@@ -162,15 +163,12 @@ extern "C" void blt_strided_copy_cuda(blt_backend backend, float *dst, size_t ds
     blt_cuda_launch_check("blt_strided_copy");
 }
 
-__global__ void blt_fill_uniform_kernel(float *data, size_t n, uint64_t rng_state) {
-    // xorshift64*
-    uint64_t x = rng_state + threadIdx.x + blockIdx.x * blockDim.x;
-    for (size_t i = threadIdx.x + blockIdx.x * blockDim.x; i < n; i += blockDim.x * gridDim.x) {
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        float val = (((float)(x >> 40) / 16777216.0f) * 2.0f - 1.0f);
-        data[i] = val;
+__global__ void blt_fill_uniform_kernel(float *data, size_t n, uint64_t seed) {
+    // Element i is a pure function of (seed, i), so CPU and CUDA agree
+    // bit-for-bit and split fills concatenate to the same stream.
+    for (size_t i = (size_t)threadIdx.x + (size_t)blockIdx.x * blockDim.x; i < n; i += (size_t)blockDim.x * gridDim.x) {
+        const uint64_t state = seed + ((uint64_t)i + 1) * BLT_SPLITMIX64_GOLDEN;
+        data[i] = blt_splitmix64_uniform_f32(blt_splitmix64_mix(state));
     }
 }
 
@@ -189,7 +187,7 @@ extern "C" void blt_fill_uniform_cuda(blt_backend backend, float *data, size_t n
     if (blocks == 0) blocks = 1;
     blt_fill_uniform_kernel<<<blocks, 256>>>(data, n, seed);
     blt_cuda_launch_check("blt_fill_uniform");
-    *rng_state = seed + n;
+    *rng_state = seed + (uint64_t)n * BLT_SPLITMIX64_GOLDEN;
 }
 
 extern "C" void blt_fill_constant_cuda(blt_backend backend, float *data, size_t n, float v) {
