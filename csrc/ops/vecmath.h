@@ -36,6 +36,12 @@ void blt_softmax_masked_row_inplace(blt_backend backend, float *row, size_t row_
 void blt_strided_copy(blt_backend backend, float *dst, size_t dst_stride, const float *src, size_t src_stride,
                       size_t rows, size_t cols);
 
+// Fills n elements with SplitMix64 values in [-1, 1). The CPU and CUDA
+// backends share one definition, so the result is reproducible across devices:
+// element i is blt_splitmix64_uniform_f32(blt_splitmix64_mix(*rng_state +
+// (i + 1) * BLT_SPLITMIX64_GOLDEN)), and on return *rng_state advances by
+// n * BLT_SPLITMIX64_GOLDEN. Consecutive calls therefore concatenate to the
+// same stream as one call with the summed length.
 void blt_fill_uniform(blt_backend backend, float *data, size_t n, uint64_t *rng_state);
 void blt_fill_constant(blt_backend backend, float *data, size_t n, float v);
 
