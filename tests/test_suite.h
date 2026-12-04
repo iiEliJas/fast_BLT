@@ -87,6 +87,7 @@ int run_blt_model_overfit(void);
 
 int run_bf16_cast_tests(void);
 int run_quant_tests(void);
+int run_quant_arena_tests(void);
 int run_matmul_dtypes_tests(void);
 int run_cuda_parity_matmul_dtypes(void);
 int run_deterministic_regression_test(void);

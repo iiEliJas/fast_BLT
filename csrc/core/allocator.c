@@ -86,6 +86,23 @@ void blt_arena_reset(blt_arena *arena) {
     arena->offset = 0;
 }
 
+size_t blt_arena_mark(const blt_arena *arena) {
+    if (!arena) {
+        BLT_FATAL("blt_arena_mark: NULL arena");
+    }
+    return arena->offset;
+}
+
+void blt_arena_restore(blt_arena *arena, size_t mark) {
+    if (!arena) {
+        BLT_FATAL("blt_arena_restore: NULL arena");
+    }
+    if (mark > arena->offset) {
+        BLT_FATAL("blt_arena_restore: mark %zu exceeds current offset %zu", mark, arena->offset);
+    }
+    arena->offset = mark;
+}
+
 void *blt_arena_alloc(blt_arena *arena, size_t bytes, size_t alignment) {
     if (!arena || !arena->buffer) {
         BLT_FATAL("invalid arena");
