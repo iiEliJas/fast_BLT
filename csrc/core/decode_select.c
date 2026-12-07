@@ -1,19 +1,13 @@
 #include "core/decode_select.h"
 
 #include "core/backend.h"
+#include "core/rng.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-static uint64_t splitmix64(uint64_t *s) {
-    uint64_t z = (*s += 0x9E3779B97F4A7C15ULL);
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-    return z ^ (z >> 31);
-}
-
-static double uniform01(uint64_t *s) { return (double)(splitmix64(s) >> 11) * (1.0 / 9007199254740992.0); }
+static double uniform01(uint64_t *s) { return (double)(blt_splitmix64_next(s) >> 11) * (1.0 / 9007199254740992.0); }
 
 int blt_decode_is_sampling(const blt_decode_options *o) {
     if (!o) return 0;
