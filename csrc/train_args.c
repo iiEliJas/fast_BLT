@@ -73,6 +73,7 @@ static void usage(void) {
                     "\n"
                     "entropy patching:\n"
                     "  --entropy-patches       enable entropy-LM patcher segmentation\n"
+                    "  --entropy-threshold F   patch split entropy in nats (default 3.0)\n"
                     "  --train-entropy-lm FILE train entropy LM and save to FILE\n"
                     "  --entropy-lm FILE       load pretrained entropy-LM weights\n"
                     "\n"
@@ -190,6 +191,7 @@ args_t parse_args(int argc, char **argv) {
                 .mask_late_step = 0,
                 .mask_late_scale = 1.0f,
                 .entropy_patches = 0,
+                .entropy_threshold = 3.0f,
                 .train_entlm = NULL,
                 .entropy_lm = NULL,
                 .use_cuda = 0,
@@ -298,6 +300,7 @@ args_t parse_args(int argc, char **argv) {
         else if (!strcmp(argv[i], "--mask-late-step") && i + 1 < argc) a.mask_late_step = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--mask-late-scale") && i + 1 < argc) a.mask_late_scale = atof(argv[++i]);
         else if (!strcmp(argv[i], "--entropy-patches")) a.entropy_patches = 1;
+        else if (!strcmp(argv[i], "--entropy-threshold") && i + 1 < argc) a.entropy_threshold = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--train-entropy-lm") && i + 1 < argc) a.train_entlm = argv[++i];
         else if (!strcmp(argv[i], "--entropy-lm") && i + 1 < argc) a.entropy_lm = argv[++i];
         else if (!strcmp(argv[i], "--backend") && i + 1 < argc) {

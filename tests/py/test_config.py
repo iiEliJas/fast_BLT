@@ -49,6 +49,12 @@ def test_train_roundtrip():
     assert "--deterministic" in argv
     assert "--entropy-patches" in argv
 
+    # entropy-threshold defaults to 3.0 and is omitted unless overridden
+    assert "--entropy-threshold" not in argv
+    thr_argv = TrainConfig(corpus="data/train.bin", entropy_threshold=2.5).to_argv()
+    idx = thr_argv.index("--entropy-threshold")
+    assert thr_argv[idx + 1] == "2.5"
+
     # Diffusion is int 0, default is 1, should appear
     assert "--diffusion" in argv
 

@@ -536,6 +536,7 @@ enabling either. Measurements and rationale: `docs/experiments/E002_loss_normali
 | Flag | Description |
 |------|-------------|
 | `--entropy-patches` | Segment with entropy LM + patcher |
+| `--entropy-threshold F` | Global entropy split threshold in nats (default 3.0). Corpus-specific: lower = shorter patches. Tune with `entropy_lm_eval --threshold` to ~5 bytes/patch |
 | `--train-entropy-lm PATH` | Train standalone entropy LM, save to PATH |
 | `--entropy-lm PATH` | Load pretrained entropy-LM weights |
 

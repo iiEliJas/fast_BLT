@@ -12,17 +12,20 @@
 # separator makes harmless. Evaluation slices flat windows either way.
 #
 # lr 5e-5 keeps the Adam update scale at lr*sqrt(params) ~= 0.28, the value
-# docs/experiments/E003_paper_loss_probe.md validated at 7.8M. Under paper-loss
-# L_clean is a sum over ~400 rows, so max-norm must be measured, not guessed:
-# run ~1k steps with --grad-norm-log and set the threshold just above the
-# steady-state max (see configs/train/tinystories_p2.yaml for the reasoning).
+# docs/experiments/E003_paper_loss_probe.md validated at 7.8M. max-norm is
+# measured, not guessed: 500 steps at this lr/threshold gave pre-clip gradient
+# norms of 5.1k-14.9k past the initial transient (28k at step 100), so 20000
+# sits just above the steady-state max and clipping stays inert after warmup.
+# Re-measure with --grad-norm-log if the window or mask schedule changes.
 #
-# The entropy LM is corpus-specific (training segments at a fixed 3.0-nat
-# threshold), so it is trained on this corpus first:
+# The entropy LM is corpus-specific, so it is trained on this corpus first:
 #   build/train_blt_d --corpus data/simplewiki/train.bin --backend cpu \
 #     --train-entropy-lm runs/simplewiki/entropy_lm.fblt \
 #     --steps 20000 --window 512 --lr 0.1
-# Check `entropy_lm_eval` reports 4-5 bytes/patch before starting a long run.
+# The 3.0-nat split threshold tuned on TinyStories yields 10.7 bytes/patch here
+# (wiki text is higher entropy), 2x the paper's ~5. An entropy_lm_eval sweep
+# over train and heldout put 2.5 nats at 5.3 and 5.1 bytes/patch respectively,
+# so entropy-threshold below is 2.5. Re-check if the entropy LM is retrained.
 
 corpus: data/simplewiki/train.bin
 eval-corpus: data/simplewiki/heldout.bin
@@ -72,6 +75,7 @@ cuda-scratch-mb: 512
 model-mb: 2048
 
 entropy-patches: true
+entropy-threshold: 2.5
 entropy-lm: runs/simplewiki/entropy_lm.fblt
 
 # Quoted: unquoted `off` is a YAML 1.1 boolean and would reach the trainer as "False".

@@ -108,6 +108,7 @@ class TrainConfig:
     lr_decay_factor: float = 0.3
 
     entropy_patches: bool = False
+    entropy_threshold: float = 3.0
     train_entropy_lm: typing.Optional[str] = None
     entropy_lm: typing.Optional[str] = None
 

@@ -425,7 +425,7 @@ int main(int argc, char **argv) {
             } else {
                 blt_novel_metrics nm;
                 if (window_novel_masked(scratch, seg_arena, model, lm, text, window, patches, M, block_size,
-                                        patcher_entropy, d0m, &nm) &&
+                                        patcher_entropy, (float)threshold, d0m, &nm) &&
                     nm.cells > 0) {
                     masked_ce_sum += nm.ce * (double)nm.cells;
                     masked_cells += nm.cells;

@@ -75,6 +75,10 @@ typedef struct {
     size_t mask_late_step;
     float mask_late_scale;
     int entropy_patches;
+    // Global entropy threshold in nats for --entropy-patches segmentation.
+    // Corpus- and entropy-LM-specific: the patch split is H(x_i) > this value,
+    // so a lower threshold yields shorter patches. 3.0 matches TinyStories.
+    float entropy_threshold;
     int use_cuda;
     size_t enc_layers;
     size_t glob_layers;

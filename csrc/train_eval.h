@@ -50,7 +50,7 @@ typedef struct {
 // scored, 0 if the window has no suitable prefix start.
 int window_novel_masked(blt_arena *scratch, blt_arena *seg_arena, const blt_model *model, blt_entropy_lm *lm,
                         const uint8_t *text, size_t N, const blt_patch_info *patches, size_t M, size_t B,
-                        int use_entropy, blt_d0_mode d0m, blt_novel_metrics *out);
+                        int use_entropy, float threshold_global, blt_d0_mode d0m, blt_novel_metrics *out);
 
 // Fixed-stride patching helper.
 size_t fixed_stride(size_t seq_len, size_t patch_len, blt_patch_info *out);

@@ -341,8 +341,9 @@ static void blt_monitor(const blt_model *model, blt_arena *scratch, blt_arena *s
         const size_t N = a->window;
         blt_patch_info patches[BLT_MAX_PATCHES];
         blt_arena_reset(seg_arena);
-        size_t M = use_entropy ? entropy_segment(seg_arena, lm, text, N, patches, BLT_MAX_PATCHES)
-                               : fixed_stride(N, 4, patches);
+        size_t M = use_entropy
+                       ? entropy_segment_ex(seg_arena, lm, text, N, patches, BLT_MAX_PATCHES, a->entropy_threshold)
+                       : fixed_stride(N, 4, patches);
         if (M < 2 || M >= BLT_MAX_PATCHES) continue;
         if (N + B * (M - 1) > model->config.decoder_config.max_seq_len) continue;
 
@@ -416,7 +417,7 @@ static void blt_monitor(const blt_model *model, blt_arena *scratch, blt_arena *s
         // the block.
         blt_novel_metrics nm;
         if (window_novel_masked(scratch, seg_arena, model, lm, text, N, patches, M, B, use_entropy,
-                                a->d0_learned ? BLT_D0_LEARNED : BLT_D0_ZEROS, &nm)) {
+                                a->entropy_threshold, a->d0_learned ? BLT_D0_LEARNED : BLT_D0_ZEROS, &nm)) {
             out->novel_hits += nm.hits;
             out->novel_total += nm.cells;
         }
@@ -1033,7 +1034,8 @@ int main(int argc, char **argv) {
 
             blt_patch_info patches[BLT_MAX_PATCHES];
             const size_t M = train_lm ? (blt_arena_reset(host_seg_arena),
-                                         entropy_segment(host_seg_arena, train_lm, text, N, patches, BLT_MAX_PATCHES))
+                                         entropy_segment_ex(host_seg_arena, train_lm, text, N, patches, BLT_MAX_PATCHES,
+                                                            a.entropy_threshold))
                                       : fixed_stride(N, 4, patches);
             BLT_REQUIRE(M >= 2, "training window produced < 2 patches");
             if (M >= BLT_MAX_PATCHES) continue;
@@ -1400,7 +1402,8 @@ int main(int argc, char **argv) {
                         size_t eM = 0;
                         if (train_lm) {
                             blt_arena_reset(host_seg_arena);
-                            eM = entropy_segment(host_seg_arena, train_lm, text, a.window, ep, BLT_MAX_PATCHES);
+                            eM = entropy_segment_ex(host_seg_arena, train_lm, text, a.window, ep, BLT_MAX_PATCHES,
+                                                    a.entropy_threshold);
                         } else {
                             eM = fixed_stride(a.window, 4, ep);
                         }
@@ -1515,7 +1518,8 @@ int main(int argc, char **argv) {
             size_t eM = 0;
             if (train_lm) {
                 blt_arena_reset(host_seg_arena);
-                eM = entropy_segment(host_seg_arena, train_lm, text, a.window, ep, BLT_MAX_PATCHES);
+                eM = entropy_segment_ex(host_seg_arena, train_lm, text, a.window, ep, BLT_MAX_PATCHES,
+                                        a.entropy_threshold);
             } else {
                 eM = fixed_stride(a.window, 4, ep);
             }
