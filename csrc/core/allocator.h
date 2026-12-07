@@ -18,6 +18,10 @@ typedef struct {
 blt_arena *blt_arena_create(size_t capacity_bytes, blt_backend backend);
 void blt_arena_destroy(blt_arena *arena);
 void blt_arena_reset(blt_arena *arena);
+// Records the current bump offset. Pass the result to blt_arena_restore to
+// release every allocation made after the mark, including from nested scopes.
+size_t blt_arena_mark(const blt_arena *arena);
+void blt_arena_restore(blt_arena *arena, size_t mark);
 // Alignment must be a nonzero power of two; 1 selects byte alignment.
 void *blt_arena_alloc(blt_arena *arena, size_t bytes, size_t alignment);
 blt_tensor blt_tensor_create(blt_arena *arena, const size_t *shape, size_t ndim, blt_dtype dtype);

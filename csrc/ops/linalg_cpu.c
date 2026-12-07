@@ -22,6 +22,9 @@ static void matmul_fp32(const float *a_data, const float *b_data, float *out_dat
 // Scratch for the FP8 emulation path. FP8 tensors never reach the CPU in
 // training (the trainer rejects `--dtype fp8` without CUDA), but parity tests
 // and direct callers still need the same numeric behaviour as the GPU path.
+// Each entry point marks the arena and restores it before returning, so the
+// scratch does not accumulate across calls. The arena is process-wide, so
+// concurrent low-precision CPU matmuls are not supported.
 static blt_arena *cpu_quant_arena(void) {
     static blt_arena *arena = NULL;
     if (arena == NULL) {
@@ -82,7 +85,7 @@ static void matmul_fp8_cpu(const blt_tensor *a, const blt_tensor *b, blt_tensor 
     const int b_fp8 = blt_dtype_is_fp8(b->dtype);
 
     blt_arena *ar = cpu_quant_arena();
-    blt_arena_reset(ar);
+    const size_t mark = blt_arena_mark(ar);
 
     blt_tensor a_store = {0};
     blt_tensor b_store = {0};
@@ -113,6 +116,7 @@ static void matmul_fp8_cpu(const blt_tensor *a, const blt_tensor *b, blt_tensor 
     }
 
     matmul_fp32((const float *)a_use->data, (const float *)b_use->data, (float *)out->data, m, k, n);
+    blt_arena_restore(ar, mark);
 }
 
 void blt_matmul_cpu(const blt_tensor *a, const blt_tensor *b, blt_tensor *out) {
@@ -206,7 +210,7 @@ static void matmul_backward_fp8_cpu(const blt_tensor *a, const blt_tensor *b, co
     const blt_dtype dyn_fmt = blt_fp8_pair_fmt(fmt);
 
     blt_arena *ar = cpu_quant_arena();
-    blt_arena_reset(ar);
+    const size_t mark = blt_arena_mark(ar);
 
     if (grad_a != NULL) {
         blt_tensor w_store = {0};
@@ -251,6 +255,7 @@ static void matmul_backward_fp8_cpu(const blt_tensor *a, const blt_tensor *b, co
         }
         grad_b_fp32((const float *)a_use->data, (const float *)g_use->data, (float *)grad_b->data, M, K, N);
     }
+    blt_arena_restore(ar, mark);
 }
 
 // a: [M,K], b: [K,N], grad_out: [M,N]
@@ -280,7 +285,7 @@ void blt_matmul_backward_cpu(const blt_tensor *a, const blt_tensor *b, const blt
     const int lowp = (a->dtype != BLT_DTYPE_FP32) || (b->dtype != BLT_DTYPE_FP32);
     if (lowp) {
         blt_arena *ar = cpu_quant_arena();
-        blt_arena_reset(ar);
+        const size_t mark = blt_arena_mark(ar);
         blt_tensor a_store = {0};
         blt_tensor b_store = {0};
         const blt_dtype fmt = a->dtype != BLT_DTYPE_FP32 ? a->dtype : b->dtype;
@@ -303,6 +308,7 @@ void blt_matmul_backward_cpu(const blt_tensor *a, const blt_tensor *b, const blt
         if (grad_b != NULL) {
             grad_b_fp32((const float *)a_use->data, g, (float *)grad_b->data, M, K, N);
         }
+        blt_arena_restore(ar, mark);
         return;
     }
 

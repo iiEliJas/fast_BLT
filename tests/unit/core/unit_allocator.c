@@ -40,6 +40,23 @@ int run_allocator_core_tests(void) {
     TEST_ASSERT(full != NULL);
     blt_arena_reset(arena);
 
+    // Mark/restore releases only the allocations made after the mark.
+    void *outer = blt_arena_alloc(arena, 64, 8);
+    TEST_ASSERT(outer != NULL);
+    ((uint8_t *)outer)[0] = 0xA5;
+    const size_t mark = blt_arena_mark(arena);
+    TEST_ASSERT(mark == arena->offset);
+    void *inner = blt_arena_alloc(arena, 128, 8);
+    TEST_ASSERT(inner != NULL);
+    TEST_ASSERT(arena->offset > mark);
+    blt_arena_restore(arena, mark);
+    TEST_ASSERT(arena->offset == mark);
+    // The outer allocation survives and the released space is reusable.
+    TEST_ASSERT(((uint8_t *)outer)[0] == 0xA5);
+    void *again = blt_arena_alloc(arena, 128, 8);
+    TEST_ASSERT(again == inner);
+
+    blt_arena_reset(arena);
     blt_arena_destroy(arena);
     return 1;
 }

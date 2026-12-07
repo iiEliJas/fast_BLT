@@ -37,6 +37,7 @@ int main(void) {
         {"bf16 cast", run_bf16_cast_tests},
         {"fp8 convert", run_fp8_convert_tests},
         {"fp8/fp16 quant", run_quant_tests},
+        {"fp8 scratch arena reuse", run_quant_arena_tests},
         {"matmul dtype paths", run_matmul_dtypes_tests},
         {"deterministic regression", run_deterministic_regression_test},
         {"topk from logits", run_topk_from_logits_tests},
