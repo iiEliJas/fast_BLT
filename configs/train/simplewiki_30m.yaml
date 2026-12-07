@@ -41,9 +41,12 @@ diffusion: 1
 block-size: 4
 window: 512
 
-# One invocation is one Kaggle session; --resume continues the absolute step
-# counter from the optimizer snapshot.
-steps: 120000
+# Total optimizer steps across every session; the cosine schedule spans this
+# figure, so change it only before the first resumed run (or restart the run).
+# 500k = 1.0 epoch over the 499,674 flat windows. At the measured 0.37 s/step
+# (4060, fp32, threshold 2.5) that is ~51 h; a T4 is slower, so calibrate after
+# session 1 and rewrite this if the budget will not cover a full cosine.
+steps: 500000
 
 optimizer: adamw
 lr: 0.00005
