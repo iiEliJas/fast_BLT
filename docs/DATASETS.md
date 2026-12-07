@@ -103,8 +103,14 @@ Once the bytes are cached, the prep scripts convert them:
 
 ```bash
 python fblt/scripts/prep_tinystories.py --out-dir data/tinystories
+python fblt/scripts/prep_wikipedia.py --config 20231101.simple --out-dir data/simplewiki
 python fblt/scripts/build_sample_corpus.py
 ```
+
+`prep_wikipedia.py` streams the `wikimedia/wikipedia` parquet for one edition
+(`--config 20231101.simple`, `20231101.en`, ...), shuffles with `--seed`, splits
+`--heldout-frac` off the end, and writes the same train/heldout bins plus manifest. Both
+prep scripts need `pip install -e .[data]`.
 
 The output is a flat byte stream plus a manifest with per-document offsets, which is the
 layout `--corpus-manifest` reads. See [docs/DATA.md](DATA.md).
