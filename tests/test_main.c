@@ -35,6 +35,7 @@ int main(void) {
         {"optimizer backend", run_optim_backend_tests},
         {"mask builder backend", run_mask_builder_backend_tests},
         {"bf16 cast", run_bf16_cast_tests},
+        {"fp8 convert", run_fp8_convert_tests},
         {"fp8/fp16 quant", run_quant_tests},
         {"matmul dtype paths", run_matmul_dtypes_tests},
         {"deterministic regression", run_deterministic_regression_test},
