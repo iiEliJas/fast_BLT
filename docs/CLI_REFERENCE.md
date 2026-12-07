@@ -887,7 +887,15 @@ Teacher-forced evaluation: feeds real held-out bytes with true history and repor
 build/sanity_check --checkpoint MODEL --corpus FILE [options]
 ```
 
-**Output:** Mean CE, Mean BPB, Top-1/5/10 accuracy across all positions. Prints sample predictions for first 3 windows.
+Options beyond the shared model-shape flags (`--window`, `--embed`, `--hidden`, `--enc-layers`, `--glob-layers`, `--dec-layers`, `--cross-attn`, `--num-windows`, `--skip`, `--entropy-lm`):
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--diffusion 0\|1` | `1` | Build a corrupted block batch per window and run the BLT-D decoder pass, which also scores masked cells |
+| `--block-size B` | `4` | Diffusion block length; also sizes the decoder `max_seq_len` as `window*(1+B)+64`, matching the trainer |
+| `--seed S` | `7` | Seed for the per-window block-batch timestep draw (`S + 999999`, as in `train_blt_d` eval) |
+
+**Output:** Mean CE, Mean BPB, Top-1/5/10 accuracy across all positions, and (with `--diffusion 1`) masked-cell accuracy over the corrupted block cells. Prints sample predictions for first 3 windows.
 
 ```bash
 build/sanity_check --checkpoint runs/my_model.fblt \

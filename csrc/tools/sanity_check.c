@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <math.h>
 #include "core/allocator.h"
@@ -36,6 +37,8 @@ int main(int argc, char **argv) {
     size_t dec_layers = 2;
     int cross_last = 0;
     int diffusion = 1;
+    size_t block_size = 4;
+    uint64_t seed = 7;
     size_t num_windows = 20;
     size_t skip = 0;
 
@@ -52,6 +55,8 @@ int main(int argc, char **argv) {
             i++;
             if (!strcmp(argv[i], "last")) cross_last = 1;
         } else if (!strcmp(argv[i], "--diffusion") && i + 1 < argc) diffusion = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--block-size") && i + 1 < argc) block_size = (size_t)atol(argv[++i]);
+        else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint64_t)strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--num-windows") && i + 1 < argc) num_windows = (size_t)atol(argv[++i]);
         else if (!strcmp(argv[i], "--skip") && i + 1 < argc) skip = (size_t)atol(argv[++i]);
         else if (!strcmp(argv[i], "--entropy-lm") && i + 1 < argc) entropy_lm_path = argv[++i];
@@ -77,12 +82,16 @@ int main(int argc, char **argv) {
     blt_arena *arena = blt_arena_create(1024ULL * 1024 * 1024, dev);
 
     blt_model_config cfg;
-    blt_model_config_defaults(&cfg, embed, hidden, enc_layers, glob_layers, dec_layers, window, cross_last);
+    // Mirror the trainer: the diffusion decoder sees N + B*(M-1) rows, so its
+    // max_seq_len must cover the corrupted sequence, not just the clean window.
+    const size_t model_max_seq = diffusion ? window * (1 + block_size) + 64 : window;
+    blt_model_config_defaults(&cfg, embed, hidden, enc_layers, glob_layers, dec_layers, model_max_seq, cross_last);
     blt_model *model = blt_model_create(arena, &cfg);
     blt_model_load(model, checkpoint);
     fprintf(stderr, "[SANITY] loaded checkpoint: %s\n", checkpoint);
-    fprintf(stderr, "[SANITY] config: embed=%zu hidden=%zu enc=%zu glob=%zu dec=%zu cross=%s diff=%d win=%zu\n", embed,
-            hidden, enc_layers, glob_layers, dec_layers, cross_last ? "last" : "all", diffusion, window);
+    fprintf(
+        stderr, "[SANITY] config: embed=%zu hidden=%zu enc=%zu glob=%zu dec=%zu cross=%s diff=%d block=%zu win=%zu\n",
+        embed, hidden, enc_layers, glob_layers, dec_layers, cross_last ? "last" : "all", diffusion, block_size, window);
 
     blt_entropy_lm *el = NULL;
     if (entropy_lm_path) {
@@ -97,6 +106,8 @@ int main(int argc, char **argv) {
     size_t top1_correct = 0;
     size_t top5_correct = 0;
     size_t top10_correct = 0;
+    size_t masked_hits = 0;
+    size_t masked_total = 0;
 
     for (size_t w = 0; w < num_windows; w++) {
         size_t offset = (skip + w) * window;
@@ -115,9 +126,18 @@ int main(int argc, char **argv) {
             M = fixed_stride(window, 4, patches);
         }
 
+        // Build the same corrupted block batch the trainer uses for eval, so
+        // the diffusion decoder pass also scores masked block cells.
+        blt_block_batch batch;
+        const blt_block_batch *batch_or_null = NULL;
+        if (diffusion && M >= 2) {
+            blt_block_batch_build(&batch, eval_arena, text, window, patches, M, block_size, seed + 999999);
+            batch_or_null = &batch;
+        }
+
         // window_causal_ce returns a per-window MEAN, not a sum.
-        double mean_ce =
-            window_causal_ce(eval_arena, model, text, window, NULL, diffusion, BLT_D0_LEARNED, patches, M, NULL, NULL);
+        double mean_ce = window_causal_ce(eval_arena, model, text, window, batch_or_null, diffusion, BLT_D0_LEARNED,
+                                          patches, M, &masked_hits, &masked_total);
         total_ce += mean_ce * (double)(window - 1);
         total_bytes += window - 1;
 
@@ -194,6 +214,14 @@ int main(int argc, char **argv) {
     fprintf(stderr, "Top-1 accuracy: %.2f%%\n", 100.0 * (double)top1_correct / (double)total_bytes);
     fprintf(stderr, "Top-5 accuracy: %.2f%%\n", 100.0 * (double)top5_correct / (double)total_bytes);
     fprintf(stderr, "Top-10 accuracy: %.2f%%\n", 100.0 * (double)top10_correct / (double)total_bytes);
+    if (diffusion) {
+        if (masked_total > 0) {
+            fprintf(stderr, "Masked-cell accuracy: %.2f%% (%zu/%zu)\n",
+                    100.0 * (double)masked_hits / (double)masked_total, masked_hits, masked_total);
+        } else {
+            fprintf(stderr, "Masked-cell accuracy: n/a (no masked cells)\n");
+        }
+    }
 
     free(data);
     return 0;
