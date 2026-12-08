@@ -968,6 +968,13 @@ int main(int argc, char **argv) {
         if (!a.start_step_given) a.start_step = stored_step;
     }
     const size_t end_step = a.start_step + a.steps;
+    // --stop-step ends this invocation early without moving the schedule
+    // horizon: the cosine decay still targets end_step, so a run split across
+    // sessions follows the same curve as one continuous run.
+    size_t run_end = end_step;
+    if (a.stop_step_given && a.stop_step > a.start_step && a.stop_step < run_end) run_end = a.stop_step;
+    if (a.stop_step_given && a.stop_step <= a.start_step)
+        BLT_FATAL("train_blt_d: --stop-step %zu is not after start step %zu", a.stop_step, a.start_step);
 
     double running = 0.0f;
     size_t running_n = 0;
@@ -1015,7 +1022,7 @@ int main(int argc, char **argv) {
     blt_eta_state eta;
     blt_eta_init(&eta, a.start_step);
 
-    for (size_t step = a.start_step; step < end_step; step++) {
+    for (size_t step = a.start_step; step < run_end; step++) {
         if (timing) ts0 = blt_time_sec();
         if (a.grad_accum > 1) blt_model_grad_zero(model, grad_accum);
         double step_loss = 0.0;
@@ -1114,7 +1121,7 @@ int main(int argc, char **argv) {
                                                     a.d0_learned ? BLT_D0_LEARNED : BLT_D0_ZEROS, &logits, &loss,
                                                     scratch);
 
-                if (adump_fp && ((step + 1) % a.report_every == 0 || step + 1 == end_step))
+                if (adump_fp && ((step + 1) % a.report_every == 0 || step + 1 == run_end))
                     log_forward_activation_dump(adump_fp, step + 1, &P, &h, &O, &logits);
 
                 float lv;
@@ -1139,7 +1146,7 @@ int main(int argc, char **argv) {
 
                 blt_local_encoder_backward(model->encoder, &bytes_in, patches, M, NULL, 0, &grad_P, &grad_h,
                                            grad->encoder_grad, scratch);
-                if (adump_fp && ((step + 1) % a.report_every == 0 || step + 1 == end_step))
+                if (adump_fp && ((step + 1) % a.report_every == 0 || step + 1 == run_end))
                     log_gradient_activation_dump(adump_fp, step + 1, model, grad);
                 if (timing) {
                     tsC = blt_time_sec();
@@ -1153,7 +1160,7 @@ int main(int argc, char **argv) {
                 blt_tensor loss = blt_tensor_create(scratch, sc_shape, 1, BLT_DTYPE_FP32);
                 blt_model_forward(model, &bytes_in, &targets, patches, M, NULL, 0, &logits, &loss, scratch);
 
-                if (adump_fp && ((step + 1) % a.report_every == 0 || step + 1 == end_step))
+                if (adump_fp && ((step + 1) % a.report_every == 0 || step + 1 == run_end))
                     log_forward_activation_dump(adump_fp, step + 1, NULL, NULL, NULL, &logits);
 
                 float lv;
@@ -1164,7 +1171,7 @@ int main(int argc, char **argv) {
 
                 blt_model_backward(model, &bytes_in, &targets, patches, M, NULL, 0, grad, scratch);
 
-                if (adump_fp && ((step + 1) % a.report_every == 0 || step + 1 == end_step))
+                if (adump_fp && ((step + 1) % a.report_every == 0 || step + 1 == run_end))
                     log_gradient_activation_dump(adump_fp, step + 1, model, grad);
             }
 
@@ -1185,11 +1192,11 @@ int main(int argc, char **argv) {
         float lr = train_lr_at_step(&a, step, end_step);
 
         if (timing) tsC = blt_time_sec();
-        if (cnorm_fp && ((step + 1) % a.report_every == 0 || step + 1 == end_step))
+        if (cnorm_fp && ((step + 1) % a.report_every == 0 || step + 1 == run_end))
             log_component_norms(cnorm_fp, step + 1, model, step_grad);
         float clip_scale = 1.0f;
         float pre_clip_norm = blt_grad_clip_norm(model, step_grad, a.max_norm, &clip_scale);
-        if (gnorm_fp && ((step + 1) % a.report_every == 0 || step + 1 == end_step))
+        if (gnorm_fp && ((step + 1) % a.report_every == 0 || step + 1 == run_end))
             fprintf(gnorm_fp, "%zu %.6f\n", step + 1, pre_clip_norm);
         if (unorm_fp && pre_clip_norm > 100.0f) {
             float post_clip = pre_clip_norm <= a.max_norm ? pre_clip_norm : a.max_norm;
@@ -1206,7 +1213,7 @@ int main(int argc, char **argv) {
             } else {
                 u_norm = lr * post_clip;
             }
-            if ((step + 1) % a.report_every == 0 || step + 1 == end_step)
+            if ((step + 1) % a.report_every == 0 || step + 1 == run_end)
                 fprintf(unorm_fp, "%zu %.6f %.6f\n", step + 1, post_clip, u_norm);
         }
         if (a.optimizer == 1) {
@@ -1293,10 +1300,10 @@ int main(int argc, char **argv) {
             }
         }
 
-        if ((step + 1) % a.report_every == 0 || step + 1 == end_step) {
+        if ((step + 1) % a.report_every == 0 || step + 1 == run_end) {
             size_t epoch = (step + 1) * a.grad_accum / num_windows;
             double now = blt_time_sec();
-            const double remaining = blt_eta_update(&eta, step, end_step, now - last_t, excl_s);
+            const double remaining = blt_eta_update(&eta, step, run_end, now - last_t, excl_s);
             last_t = now;
             excl_s = 0.0;
             size_t rem_h = (size_t)remaining / 3600;
@@ -1460,16 +1467,17 @@ int main(int argc, char **argv) {
 
     // --steps 0 is the documented eval-only path: load, evaluate, exit. Writing
     // here would rewrite the checkpoint a --resume pointer names for no gain.
+    const size_t final_step = run_end;
     if (a.save_path && a.steps > 0) {
         char path_buf[4096];
-        blt_format_save_path(path_buf, sizeof(path_buf), a.save_path, end_step);
+        blt_format_save_path(path_buf, sizeof(path_buf), a.save_path, final_step);
         char meta_buf[4096];
-        blt_build_meta(meta_buf, sizeof(meta_buf), &a, &meta_run, end_step, NULL, 0.0);
+        blt_build_meta(meta_buf, sizeof(meta_buf), &a, &meta_run, final_step, NULL, 0.0);
         blt_model_save_ex(model, path_buf, meta_buf);
         if (a.save_optim_path && aw) {
             char opath_buf[4096];
-            blt_format_save_path(opath_buf, sizeof(opath_buf), a.save_optim_path, end_step);
-            adamw_state_save(aw, end_step, opath_buf);
+            blt_format_save_path(opath_buf, sizeof(opath_buf), a.save_optim_path, final_step);
+            adamw_state_save(aw, final_step, opath_buf);
         }
         if (a.save_dir) blt_write_pointer(a.save_dir, "latest.txt", path_buf);
         printf("[CKPT] saved weights to %s\n", path_buf);
@@ -1543,18 +1551,18 @@ int main(int argc, char **argv) {
             if (improved) {
                 best_metric_value = metric;
                 char path_buf[4096];
-                blt_format_save_path(path_buf, sizeof(path_buf), a.save_best_path, end_step);
+                blt_format_save_path(path_buf, sizeof(path_buf), a.save_best_path, final_step);
                 char meta_buf[4096];
-                blt_build_meta(meta_buf, sizeof(meta_buf), &a, &meta_run, end_step,
+                blt_build_meta(meta_buf, sizeof(meta_buf), &a, &meta_run, final_step,
                                a.best_metric == 0 ? "causal_bpb" : "masked_acc", metric);
                 blt_model_save_ex(model, path_buf, meta_buf);
                 if (a.save_best_optim_path && aw) {
                     char opath_buf[4096];
-                    blt_format_save_path(opath_buf, sizeof(opath_buf), a.save_best_optim_path, end_step);
-                    adamw_state_save(aw, end_step, opath_buf);
+                    blt_format_save_path(opath_buf, sizeof(opath_buf), a.save_best_optim_path, final_step);
+                    adamw_state_save(aw, final_step, opath_buf);
                 }
                 if (a.save_dir) blt_write_pointer(a.save_dir, "best.txt", path_buf);
-                printf("[BEST] step=%zu %s=%.6f -> %s\n", end_step, a.best_metric == 0 ? "causal_bpb" : "masked_acc",
+                printf("[BEST] step=%zu %s=%.6f -> %s\n", final_step, a.best_metric == 0 ? "causal_bpb" : "masked_acc",
                        metric, path_buf);
                 fflush(stdout);
             }
@@ -1571,7 +1579,8 @@ int main(int argc, char **argv) {
     const size_t param_bytes = blt_param_bytes(model);
     const double per_step_weight_mult = (a.optimizer == 1) ? 10.0 : 6.0;
     const double train_elapsed = blt_time_sec() - train_start;
-    const double bytes_moved_gb = (double)param_bytes * per_step_weight_mult * (double)(end_step - a.start_step) / 1e9;
+    const double bytes_moved_gb =
+        (double)param_bytes * per_step_weight_mult * (double)(final_step - a.start_step) / 1e9;
     char mfu_buf[32];
     char mbu_buf[32];
     if (a.peak_tflops > 0.0f && have_last_tflops) {
@@ -1599,7 +1608,7 @@ int main(int argc, char **argv) {
         fprintf(metrics_fp,
                 "{\"event\":\"result\",\"steps\":%zu,\"dtype\":\"%s\",\"causal_bpb\":%.6f,\"masked_acc\":%.6f,"
                 "\"params\":%zu}\n",
-                end_step, dtype_name, bpb, final_masked_acc, n_params);
+                final_step, dtype_name, bpb, final_masked_acc, n_params);
         fflush(metrics_fp);
         fclose(metrics_fp);
     }

@@ -95,6 +95,7 @@ static void usage(void) {
                     "  --load-optim PATH       restore AdamW moments + step counter (needs --load-weights)\n"
                     "  --start-step N          absolute step to start at; defaults to the value stored in\n"
                     "                         --load-optim, else 0\n"
+                    "  --stop-step N           stop at absolute step N; --steps still sets the schedule horizon\n"
                     "  --report-every K        print every K steps (default 25)\n"
                     "\n"
                     "logging (diagnostic, all optional):\n"
@@ -172,6 +173,10 @@ args_t parse_args(int argc, char **argv) {
                 .load_path = NULL,
                 .save_dir = NULL,
                 .resume_mode = BLT_RESUME_OFF,
+                .start_step = 0,
+                .start_step_given = 0,
+                .stop_step = 0,
+                .stop_step_given = 0,
                 .eval_skip = 0,
                 .monitor_every = 2000,
                 .monitor_windows = 24,
@@ -266,6 +271,9 @@ args_t parse_args(int argc, char **argv) {
         else if (!strcmp(argv[i], "--start-step") && i + 1 < argc) {
             a.start_step = strtoull(argv[++i], NULL, 10);
             a.start_step_given = 1;
+        } else if (!strcmp(argv[i], "--stop-step") && i + 1 < argc) {
+            a.stop_step = strtoull(argv[++i], NULL, 10);
+            a.stop_step_given = 1;
         } else if (!strcmp(argv[i], "--eval-corpus") && i + 1 < argc) a.eval_path = argv[++i];
         else if (!strcmp(argv[i], "--eval-windows") && i + 1 < argc) a.eval_windows = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--eval-skip") && i + 1 < argc) a.eval_skip = strtoull(argv[++i], NULL, 10);

@@ -403,6 +403,7 @@ build/train_blt_d --corpus data/train.bin --steps 2000 --grad-accum 4 \
 | `--save-optim PATH` | Write AdamW moments and step counter alongside the weights |
 | `--load-optim PATH` | Restore AdamW moments and step counter (requires `--load-weights`) |
 | `--start-step N` | Absolute step to start at; defaults to the value stored in `--load-optim`, else 0 |
+| `--stop-step N` | Stop at absolute step N; `--steps` still sets the schedule horizon, so the LR curve is unchanged |
 | `--eval-corpus FILE` | Held-out corpus for causal BPB eval |
 | `--eval-windows N` | Eval window count (default 200) |
 | `--eval-skip N` | Bytes to skip before first eval window |
@@ -460,7 +461,7 @@ leaves the previous checkpoint intact. Layout, pointer semantics, metadata field
 [docs/CHECKPOINTS.md](CHECKPOINTS.md).
 Fraction-based schedules (`--lr-decay`, `--t-warmup-hi`) use `start_step + steps` as the planned end,
 so they behave as if the whole thing had been one continuous run. `--start-step N` overrides the
-stored counter if you need to.
+stored counter if you need to. `--stop-step` ends an invocation early without moving that horizon.
 
 The optimizer snapshot is a separate file with its own header and per-tensor shapes, so it never
 changes the weight checkpoint format and existing checkpoints keep loading.

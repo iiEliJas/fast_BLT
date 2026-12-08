@@ -53,6 +53,8 @@ typedef struct {
     char save_dir_paths[4][BLT_TRAIN_PATH_MAX];
     size_t start_step;
     int start_step_given;
+    size_t stop_step;
+    int stop_step_given;
     size_t eval_skip;
     size_t monitor_every;
     size_t monitor_windows;

@@ -67,6 +67,12 @@ def test_train_roundtrip():
     assert "--grad-norm-log" not in default_argv
     assert "--entropy-lm" not in default_argv
     assert "--train-entropy-lm" not in default_argv
+    assert "--stop-step" not in default_argv
+
+    # Optional int: stop_step emits its value when set
+    stop_argv = TrainConfig(corpus="data/train.bin", stop_step=12000).to_argv()
+    idx = stop_argv.index("--stop-step")
+    assert stop_argv[idx + 1] == "12000"
 
     # Optional list: lr_decay_steps
     cfg2 = TrainConfig(corpus="data/train.bin", lr_decay_steps=[2000, 4000])
