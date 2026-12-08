@@ -51,6 +51,8 @@ sed -i "s/__KAGGLE_USER__/${KAGGLE_USERNAME}/" "$KERNEL/kernel-metadata.json"
 if [ "$NO_RUN" = 1 ]; then
   kaggle kernels push -p "$KERNEL" --accelerator NvidiaTeslaT4 --no-run
 else
-  kaggle kernels push -p "$KERNEL" --accelerator NvidiaTeslaT4 -t 43200
+  # 12 h is the batch ceiling. KAGGLE_TIMEOUT lets a short calibration run
+  # request less, which the scheduler can fit into a smaller slot.
+  kaggle kernels push -p "$KERNEL" --accelerator NvidiaTeslaT4 -t "${KAGGLE_TIMEOUT:-43200}"
   kaggle kernels status "$KERNEL_REF"
 fi

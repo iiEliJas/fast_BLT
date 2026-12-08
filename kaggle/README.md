@@ -69,6 +69,9 @@ kaggle kernels output              calibration.txt, run/metrics.jsonl
    | `--dataset` | Also stage a new dataset version (needed after any source or corpus change) |
    | `--no-run` | Create the kernel version without executing it |
 
+   `KAGGLE_TIMEOUT` (seconds, default `43200`) caps the batch run; use
+   `KAGGLE_TIMEOUT=3600` for the calibration push, which needs about 20 minutes.
+
 ## First push: calibration
 
 Leave `MODE = "calibrate"` in `kaggle/kernel/train.py` and push:
