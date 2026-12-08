@@ -33,10 +33,12 @@ kaggle kernels output              calibration.txt, run/metrics.jsonl
 
    ```bash
    kaggle auth login
+   kaggle config view          # shows the username to export
    export KAGGLE_USERNAME=<your-kaggle-username>
    ```
 
    `kaggle auth login` opens a browser once. The token is cached in `~/.kaggle`.
+   `kaggle quota` prints the remaining GPU hours; check it before a push.
 
 3. Create a write-scoped Hugging Face token. The token on this machine is read-only
    (`displayName: blt`, `role: read`), which is enough to pull the final weights but not to
