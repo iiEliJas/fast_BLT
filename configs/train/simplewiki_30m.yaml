@@ -92,6 +92,6 @@ eval-skip: 0
 
 # A 30.9M save is ~123 MB of weights plus ~247 MB of AdamW state; old step_*
 # files are not pruned by the trainer, so a Kaggle session keeps only the
-# newest pair (see scripts/).
+# newest pair (kaggle/kernel/train.py prunes them after each Hub sync).
 save-dir: runs/simplewiki_30m
 save-every: 2000
