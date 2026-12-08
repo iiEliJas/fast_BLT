@@ -56,6 +56,13 @@ def prepare_source():
     if (SRC / "CMakeLists.txt").is_file():
         return
     SRC.mkdir(parents=True, exist_ok=True)
+    # Kaggle extracts archives inside a dataset, so the upload's source.tar.gz
+    # shows up as source/ rather than as the archive itself.
+    for base in (INPUT / "source", INPUT):
+        if (base / "CMakeLists.txt").is_file():
+            log(f"[src] copying tree from {base}")
+            shutil.copytree(base, SRC, dirs_exist_ok=True)
+            return
     archive = INPUT / "source.tar.gz"
     if archive.is_file():
         log(f"[src] extracting {archive}")
@@ -66,18 +73,8 @@ def prepare_source():
                 tf.extractall(SRC)
         if (SRC / "CMakeLists.txt").is_file():
             return
-    # Kaggle unpacks some archives into the dataset root instead.
-    if (INPUT / "CMakeLists.txt").is_file():
-        log("[src] copying expanded source tree")
-        for name in ("csrc", "configs", "fblt", "tests", "bench", "CMakeLists.txt"):
-            src = INPUT / name
-            dst = SRC / name
-            if src.is_dir():
-                shutil.copytree(src, dst, dirs_exist_ok=True)
-            elif src.is_file():
-                shutil.copy2(src, dst)
-        return
-    raise SystemExit(f"source snapshot missing from /kaggle/input/{DATASET}")
+    found = sorted(p.name for p in INPUT.iterdir()) if INPUT.is_dir() else []
+    raise SystemExit(f"source snapshot missing under {INPUT} (mounted: {found})")
 
 
 def build():
@@ -328,12 +325,15 @@ def preflight_hf():
 
 
 def main():
-    log(f"[env] mode={MODE} python={sys.version.split()[0]}")
+    log(f"[env] mode={MODE} python={sys.version.split()[0]} input={INPUT}")
+    if INPUT.is_dir():
+        log("[env] mounted: " + ", ".join(sorted(p.name for p in INPUT.iterdir())))
     if MODE == "train":
         preflight_hf()
     for probe in (
         ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
         ["nvcc", "--version"],
+        ["cmake", "--version"],
     ):
         try:
             out = subprocess.run(probe, capture_output=True, text=True, timeout=30)
