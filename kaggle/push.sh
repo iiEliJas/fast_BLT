@@ -43,6 +43,26 @@ else
   kaggle datasets create -p "$DATASET" -r skip
 fi
 
+# A kernel pushed while the dataset is still processing links to a version that
+# never mounts: the run sees /kaggle/input/<slug> as an empty directory.
+if [ "$UPLOAD_DATASET" = 1 ] || [ "$DATASET_EXISTS" = 0 ]; then
+  for i in $(seq 1 60); do
+    S=$(kaggle datasets status "$REF" 2>&1 | tail -1 | tr -d '[:space:]')
+    case "$S" in
+      ready) break ;;
+      *rror*|*ailed*)
+        echo "dataset $REF failed: $S" >&2
+        exit 1 ;;
+    esac
+    sleep 20
+    if [ "$i" = 60 ]; then
+      echo "dataset $REF still not ready after 20 minutes" >&2
+      exit 1
+    fi
+  done
+  echo "dataset $REF ready"
+fi
+
 rm -rf "$KERNEL"
 mkdir -p "$KERNEL"
 cp kaggle/kernel/train.py kaggle/kernel/kernel-metadata.json "$KERNEL/"
