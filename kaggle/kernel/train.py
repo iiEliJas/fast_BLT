@@ -311,8 +311,26 @@ def run_training(resume):
     log(f"[train] exit {rc}")
 
 
+def preflight_hf():
+    token = hf_token()
+    try:
+        from huggingface_hub import HfApi
+    except ImportError:
+        run_checked([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"])
+        from huggingface_hub import HfApi
+
+    # Fail before the ten-minute build if the token cannot write checkpoints.
+    try:
+        HfApi(token=token).auth_check(HF_REPO, repo_type=HF_TYPE)
+    except Exception as exc:
+        raise SystemExit(f"HF_TOKEN cannot write to {HF_REPO}: {exc}") from exc
+    log(f"[hf] token has write access to {HF_REPO}")
+
+
 def main():
     log(f"[env] mode={MODE} python={sys.version.split()[0]}")
+    if MODE == "train":
+        preflight_hf()
     for probe in (
         ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
         ["nvcc", "--version"],

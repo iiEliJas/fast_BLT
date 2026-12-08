@@ -20,12 +20,22 @@ for arg in "$@"; do
   esac
 done
 
-if [ ! -d "$DATASET" ]; then
-  echo "missing $DATASET; run kaggle/prepare.sh first" >&2
-  exit 1
+if kaggle datasets files "$REF" >/dev/null 2>&1; then
+  DATASET_EXISTS=1
+else
+  DATASET_EXISTS=0
 fi
 
-if kaggle datasets files "$REF" >/dev/null 2>&1; then
+# The staged dataset is only needed to create or version it. A session push from
+# another machine just needs the kernel files, which are a few kilobytes.
+if [ "$UPLOAD_DATASET" = 1 ] || [ "$DATASET_EXISTS" = 0 ]; then
+  if [ ! -d "$DATASET" ]; then
+    echo "missing $DATASET; run kaggle/prepare.sh first" >&2
+    exit 1
+  fi
+fi
+
+if [ "$DATASET_EXISTS" = 1 ]; then
   if [ "$UPLOAD_DATASET" = 1 ]; then
     kaggle datasets version -p "$DATASET" -m "corpus + entropy LM + source snapshot" -r skip
   fi

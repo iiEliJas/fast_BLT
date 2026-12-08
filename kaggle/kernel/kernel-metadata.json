@@ -1,6 +1,6 @@
 {
   "id": "__KAGGLE_USER__/fblt-30m-train",
-  "title": "fBLT 30M SimpleWiki train",
+  "title": "fBLT 30m train",
   "code_file": "train.py",
   "language": "python",
   "kernel_type": "script",
