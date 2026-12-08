@@ -22,18 +22,17 @@ CONFIG = "configs/train/simplewiki_30m.yaml"
 
 # "calibrate" runs 200 steps and exits so the log shows the T4 step rate.
 # Set to "train" for the long sessions.
-MODE = "calibrate"
+MODE = "train"
 
 # Total optimizer steps for the whole run; this is also the cosine horizon, so
 # it must not change after the first real session.
 GLOBAL_STEPS = 500000
 CALIB_STEPS = 200
 
-# Steps per session, filled in from calibration.txt. The trainer is stopped with
-# --stop-step at resume_step + STEPS_PER_SESSION, which keeps the LR horizon at
-# GLOBAL_STEPS and lets it write a final checkpoint instead of being killed.
-# 0 means "no stop step": the wall-clock timeout below is then the only limit.
-STEPS_PER_SESSION = 0
+# T4 calibration: 1488 B/s, 335 ms/step at 30.9M params, 5.28 B/patch.
+# One epoch is 499,674 windows, so 6 x 83400 steps covers it with the cosine
+# horizon at GLOBAL_STEPS. Six sessions is ~47 h of compute plus ~4 h of builds.
+STEPS_PER_SESSION = 83400
 
 # 9 h of training; with the build and the restore a session bills about 9.5
 # GPU-hours, so three sessions a week is 28.5 h of the 30 h quota.

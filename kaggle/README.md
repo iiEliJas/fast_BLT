@@ -83,11 +83,17 @@ kaggle kernels logs -f "$KAGGLE_USERNAME/fblt-30m-train"
 
 This builds `train_blt_d` for `sm_75`, runs 200 steps at the real shape, and writes
 `calibration.txt` with the T4 `B/s`. It costs roughly 20 minutes of the weekly quota
-(build included) and writes no checkpoint. The last log line reads:
+(build included) and writes no checkpoint. Measured on 2026-12-08 (CUDA 13.0,
+CMake 3.31.10, 30.87M params):
 
 ```
-[calib] 812 B/s -> set STEPS_PER_SESSION=51400; 452000 steps fit in 59.4 GPU-hours, so GLOBAL_STEPS=452000
+step 200/200  avg_loss 3127.78  ms/step 350.7  B/s 1459.9  ~0.38 TFLOP/s
+RESULT ... causal_bpb=4.8242 masked_acc=0.099 params=30865920 device=Tesla T4
+[calib] 1488 B/s -> set STEPS_PER_SESSION=94149; 621388 steps fit in 59.4 GPU-hours
 ```
+
+1488 B/s is 335 ms/step, slightly faster than the RTX 4060's 370 ms, and a full
+epoch (499,674 windows) costs about 47 h of compute.
 
 Copy both numbers into `kaggle/kernel/train.py`:
 
@@ -120,9 +126,10 @@ Each session:
   VM is preempted and adds about 3.3 GB of Hub history per session; drop it to 1800 for a
   tighter window and twice the history.
 
-`TRAIN_SECONDS = 32400` (9 h) is sized for three sessions per week: about 9.5 h billed per
-session with build and restore, so 28.5 of the 30 GPU-hours. Six sessions is roughly 57 h.
-Two sessions a week still works, it just takes longer.
+This run uses `STEPS_PER_SESSION = 83400`, so six sessions cover the 500k horizon at
+about 8.5 h billed each (7.8 h of steps plus the build and restore). That is roughly 50
+GPU-hours, or two weeks at three sessions a week. `TRAIN_SECONDS = 32400` stays as the
+idle-safety timeout; the step budget is what normally ends a session.
 
 Check progress without streaming:
 
