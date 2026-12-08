@@ -52,6 +52,25 @@ def run_checked(cmd, **kwargs):
     subprocess.run([str(c) for c in cmd], check=True, **kwargs)
 
 
+def resolve_input():
+    # The mount path follows the dataset slug, but a stale dataset link shows up
+    # as an empty directory, so trust the file over the name.
+    global INPUT
+    root = Path("/kaggle/input")
+    if not root.is_dir():
+        return
+    hits = list(root.glob("*/train.bin"))
+    if not hits:
+        hits = list(root.rglob("train.bin"))
+    if hits:
+        INPUT = hits[0].parent
+        log(f"[env] corpus dir {INPUT}")
+        return
+    log("[env] no train.bin under /kaggle/input; mounted tree:")
+    for path in sorted(root.rglob("*"))[:60]:
+        log(f"[env]   {path}")
+
+
 def prepare_source():
     if (SRC / "CMakeLists.txt").is_file():
         return
@@ -326,8 +345,9 @@ def preflight_hf():
 
 def main():
     log(f"[env] mode={MODE} python={sys.version.split()[0]} input={INPUT}")
+    resolve_input()
     if INPUT.is_dir():
-        log("[env] mounted: " + ", ".join(sorted(p.name for p in INPUT.iterdir())))
+        log("[env] mounted: " + ", ".join(sorted(p.name for p in INPUT.iterdir())[:20]))
     if MODE == "train":
         preflight_hf()
     for probe in (
