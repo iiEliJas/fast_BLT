@@ -22,7 +22,7 @@ CONFIG = "configs/train/simplewiki_30m.yaml"
 
 # "calibrate" runs 200 steps and exits so the log shows the T4 step rate.
 # Set to "train" for the long sessions.
-MODE = "preflight"
+MODE = "train"
 
 # Total optimizer steps for the whole run; this is also the cosine horizon, so
 # it must not change after the first real session.
@@ -362,6 +362,9 @@ def main():
         log("[env] mounted: " + ", ".join(sorted(p.name for p in INPUT.iterdir())[:20]))
     if MODE in ("train", "preflight"):
         preflight_hf()
+    if MODE == "preflight":
+        log("[preflight] done; skipping the build")
+        return
     for probe in (
         ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
         ["nvcc", "--version"],
@@ -374,9 +377,7 @@ def main():
             log(f"[env] {probe[0]}: {exc}")
     prepare_source()
     build()
-    if MODE == "preflight":
-        log("[preflight] HF_TOKEN is readable and can write to the model repo")
-    elif MODE == "calibrate":
+    if MODE == "calibrate":
         run_calibration()
     elif MODE == "train":
         if STEPS_PER_SESSION <= 0:
