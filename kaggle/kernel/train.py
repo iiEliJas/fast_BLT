@@ -236,6 +236,9 @@ def trainer_argv(save_dir, horizon, resume=None, calib=False, stop_step=None):
     cfg.corpus = str(INPUT / "train.bin")
     cfg.eval_corpus = str(INPUT / "heldout.bin")
     cfg.entropy_lm = str(INPUT / "entropy_lm.fblt")
+    # The 1 GiB activation arena is a data-dependent peak; step 4000 exceeded it
+    # by ~1 MiB. A T4 has 15 GiB, so 3 GiB of headroom is cheap insurance.
+    cfg.scratch_mb = 3072
     cfg.save_dir = str(save_dir)
     # --steps is counted from the start step and doubles as the cosine horizon,
     # so a resumed session gets the remainder, not the whole horizon again.
