@@ -22,7 +22,7 @@ CONFIG = "configs/train/simplewiki_30m.yaml"
 
 # "calibrate" runs 200 steps and exits so the log shows the T4 step rate.
 # Set to "train" for the long sessions.
-MODE = "train"
+MODE = "preflight"
 
 # Total optimizer steps for the whole run; this is also the cosine horizon, so
 # it must not change after the first real session.
@@ -126,12 +126,15 @@ def hf_token():
         return token
     try:
         from kaggle_secrets import UserSecretsClient
-
+    except ImportError as exc:
+        raise SystemExit("kaggle_secrets is unavailable; this must run on Kaggle") from exc
+    try:
         return UserSecretsClient().get_secret("HF_TOKEN")
     except Exception as exc:
         raise SystemExit(
-            "HF_TOKEN missing: add a write-scoped Hugging Face token as a Kaggle Secret "
-            "named HF_TOKEN"
+            "HF_TOKEN secret unavailable: "
+            + repr(exc)[:300]
+            + " (Kaggle Add-ons -> Secrets, name must be exactly HF_TOKEN)"
         ) from exc
 
 
@@ -347,7 +350,7 @@ def main():
     resolve_input()
     if INPUT.is_dir():
         log("[env] mounted: " + ", ".join(sorted(p.name for p in INPUT.iterdir())[:20]))
-    if MODE == "train":
+    if MODE in ("train", "preflight"):
         preflight_hf()
     for probe in (
         ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
@@ -361,7 +364,9 @@ def main():
             log(f"[env] {probe[0]}: {exc}")
     prepare_source()
     build()
-    if MODE == "calibrate":
+    if MODE == "preflight":
+        log("[preflight] HF_TOKEN is readable and can write to the model repo")
+    elif MODE == "calibrate":
         run_calibration()
     elif MODE == "train":
         if STEPS_PER_SESSION <= 0:
