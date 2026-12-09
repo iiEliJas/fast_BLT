@@ -376,6 +376,11 @@ def main():
         except Exception as exc:
             log(f"[env] {probe[0]}: {exc}")
     prepare_source()
+    args_src = SRC / "csrc" / "train_args.c"
+    if args_src.is_file():
+        text = args_src.read_text(errors="ignore")
+        fixed = "static char save_dir_paths" in text
+        log(f"[src] train_args.c {args_src.stat().st_size} B, save-dir-static={fixed}")
     build()
     if MODE == "calibrate":
         run_calibration()
