@@ -124,17 +124,27 @@ def hf_token():
     token = os.environ.get("HF_TOKEN")
     if token:
         return token
+    # A private dataset is the fallback when the notebook secret service is not
+    # reachable, which is the case for a batch run started with `kaggle kernels
+    # push`: the secret is only attached to notebooks opened in the editor.
+    for path in sorted(Path("/kaggle/input").rglob("hf_token.txt")):
+        token = path.read_text().strip()
+        if token:
+            log(f"[hf] token from {path}")
+            return token
     try:
         from kaggle_secrets import UserSecretsClient
     except ImportError as exc:
-        raise SystemExit("kaggle_secrets is unavailable; this must run on Kaggle") from exc
+        raise SystemExit(
+            "no HF_TOKEN: add hf_token.txt to a private dataset or attach a notebook secret"
+        ) from exc
     try:
         return UserSecretsClient().get_secret("HF_TOKEN")
     except Exception as exc:
         raise SystemExit(
             "HF_TOKEN secret unavailable: "
             + repr(exc)[:300]
-            + " (Kaggle Add-ons -> Secrets, name must be exactly HF_TOKEN)"
+            + " (attach it in the notebook editor, or publish hf_token.txt as a private dataset)"
         ) from exc
 
 

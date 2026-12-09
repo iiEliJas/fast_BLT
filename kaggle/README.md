@@ -45,9 +45,21 @@ kaggle kernels output              calibration.txt, run/metrics.jsonl
    upload checkpoints. Create a token at <https://huggingface.co/settings/tokens> with
    write access to `iiEliJas/fBLT`.
 
-4. Add that token as a Kaggle Secret named `HF_TOKEN`. Secrets are stored per user, not
-   per notebook, so any notebook editor works: **Add-ons -> Secrets -> Add**. The batch
-   run reads it through `kaggle_secrets.UserSecretsClient`.
+4. Give the kernel that token. Notebook secrets do **not** work for a kernel started with
+   `kaggle kernels push`: the secret is attached per notebook in the editor, and
+   `UserSecretsClient` fails with a `ConnectionError` in a batch run that was never opened
+   there. Publish it as a private dataset instead:
+
+   ```bash
+   mkdir -p kaggle/secret
+   printf '%s' 'hf_...' > kaggle/secret/hf_token.txt
+   ./kaggle/upload_secret.sh
+   ./kaggle/push.sh --dataset
+   ```
+
+   `kaggle/secret/` is gitignored and the dataset is private to the account. The kernel
+   reads `hf_token.txt` from the mount and falls back to `HF_TOKEN` from the environment or
+   a notebook secret if one is ever attached.
 
 5. Stage and upload the dataset, then create the kernel without running it:
 
@@ -186,3 +198,4 @@ optimizer snapshot, and `--steps` counts from there.
 | `kaggle/kernel/train.py` | Session driver: build, restore, calibrate/train, HF sync |
 | `kaggle/prepare.sh` | Stage `build/kaggle-dataset/` from the local corpus and a tracked source snapshot |
 | `kaggle/push.sh` | Create/version the dataset, then push the kernel and print its status |
+| `kaggle/upload_secret.sh` | Publish `kaggle/secret/hf_token.txt` as the private `fblt-secrets` dataset |
