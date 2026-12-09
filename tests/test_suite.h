@@ -101,4 +101,5 @@ int run_fill_uniform_tests(void);
 int run_patch_capacity_consistency_tests(void);
 int run_device_info_tests(void);
 int run_platform_time_tests(void);
+int run_train_args_lifetime_tests(void);
 #endif // BLT_TEST_SUITE_H

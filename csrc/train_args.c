@@ -108,6 +108,13 @@ static void usage(void) {
     exit(1);
 }
 
+// Process-lifetime storage for the --save-dir templates. parse_args returns
+// args_t by value, and gcc may build it in a temporary then copy it out; any
+// pointer into a->save_dir_paths would then point at that dead temporary and
+// read back as an empty string after the stack is reused. File-scope storage
+// outlives every copy, the same reason blt_resolve_resume uses statics.
+static char save_dir_paths[4][BLT_TRAIN_PATH_MAX];
+
 // Builds "<dir>/checkpoints/<leaf>" into buf, refusing a truncated result.
 static void save_dir_path(char *buf, const char *dir, const char *leaf) {
     const int n = snprintf(buf, BLT_TRAIN_PATH_MAX, "%s/checkpoints/%s", dir, leaf);
@@ -126,12 +133,12 @@ static void apply_save_dir(args_t *a) {
     if (a->save_dir == NULL) return;
 
     if (a->save_path == NULL) {
-        save_dir_path(a->save_dir_paths[0], a->save_dir, "step_%06d.fblt");
-        a->save_path = a->save_dir_paths[0];
+        save_dir_path(save_dir_paths[0], a->save_dir, "step_%06d.fblt");
+        a->save_path = save_dir_paths[0];
     }
     if (a->save_optim_path == NULL) {
-        save_dir_path(a->save_dir_paths[1], a->save_dir, "step_%06d.fbop");
-        a->save_optim_path = a->save_dir_paths[1];
+        save_dir_path(save_dir_paths[1], a->save_dir, "step_%06d.fbop");
+        a->save_optim_path = save_dir_paths[1];
     }
     // Best checkpoints get their own names: a periodic or end-of-run save of the
     // same step must not overwrite the file best.txt points at, or the winning
@@ -140,12 +147,12 @@ static void apply_save_dir(args_t *a) {
     // itself enforces, so mirror that gate here instead of defaulting a path
     // that would then trip the --eval-every check.
     if (a->save_best_path == NULL && a->eval_path != NULL && a->eval_every > 0) {
-        save_dir_path(a->save_dir_paths[2], a->save_dir, "best_%06d.fblt");
-        a->save_best_path = a->save_dir_paths[2];
+        save_dir_path(save_dir_paths[2], a->save_dir, "best_%06d.fblt");
+        a->save_best_path = save_dir_paths[2];
     }
     if (a->save_best_optim_path == NULL && a->save_best_path != NULL) {
-        save_dir_path(a->save_dir_paths[3], a->save_dir, "best_%06d.fbop");
-        a->save_best_optim_path = a->save_dir_paths[3];
+        save_dir_path(save_dir_paths[3], a->save_dir, "best_%06d.fbop");
+        a->save_best_optim_path = save_dir_paths[3];
     }
 }
 
