@@ -32,8 +32,9 @@ CALIB_STEPS = 200
 # T4 calibration: 1488 B/s, 335 ms/step at 30.9M params, 5.28 B/patch.
 # One epoch is 499,674 windows. This constant bounds a single session; the
 # cosine horizon stays GLOBAL_STEPS, so a short session stops early without
-# moving the schedule.
-STEPS_PER_SESSION = 45000
+# moving the schedule. Anything at or above the remaining steps is clamped at
+# the horizon, which is what the final session relies on.
+STEPS_PER_SESSION = 40000
 
 # 9 h of training; with the build and the restore a session bills about 9.5
 # GPU-hours, so three sessions a week is 28.5 h of the 30 h quota.
