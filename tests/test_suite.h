@@ -99,6 +99,7 @@ int run_lr_schedule_tests(void);
 int run_decode_select_tests(void);
 int run_fill_uniform_tests(void);
 int run_patch_capacity_consistency_tests(void);
+int run_host_arena_size_tests(void);
 int run_device_info_tests(void);
 int run_platform_time_tests(void);
 int run_train_args_lifetime_tests(void);

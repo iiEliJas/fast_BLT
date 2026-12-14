@@ -47,6 +47,7 @@ int main(void) {
         {"decode select sampling", run_decode_select_tests},
         {"fill uniform rng", run_fill_uniform_tests},
         {"patch capacity consistency", run_patch_capacity_consistency_tests},
+        {"host arena size", run_host_arena_size_tests},
         {"device info table", run_device_info_tests},
         {"platform time", run_platform_time_tests},
         {"train args lifetime", run_train_args_lifetime_tests},
