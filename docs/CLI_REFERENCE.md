@@ -628,19 +628,22 @@ They apply in this order, which matters when several are combined:
 
 1. `--no-repeat-ngram` bans
 2. `--repeat-penalty` on already-emitted bytes
-3. divide by `--temperature`
-4. softmax
-5. keep the top-`--top-k` logits (if `--top-k > 0`)
-6. keep the smallest prefix whose mass reaches `--top-p`
-7. draw
+3. with `--temperature 0` and `--top-p 0`: return the highest-scoring byte that is
+   not banned, with no softmax and no draw
+4. divide by `--temperature`
+5. softmax
+6. keep the top-`--top-k` logits (if `--top-k > 0`)
+7. keep the smallest prefix whose mass reaches `--top-p`
+8. draw
 
 Bans come before the penalty so a banned byte stays banned regardless of how the
 softmax shifts. If the history is short enough that the ban would cover the whole
-alphabet, the ban is dropped rather than leaving nothing to sample from.
+alphabet, the ban is dropped rather than leaving nothing to draw from.
 
 `--repeat-penalty` and `--no-repeat-ngram` are deterministic on their own: with
 `--temperature 0` and `--top-p 0` they still run, so you get repeatable output with
-repetition suppressed.
+repetition suppressed. Setting `--top-p` above 0 opts into nucleus sampling even
+when `--temperature` is 0.
 
 These flags are rejected for `selfspec`, `blockdiff`, and `blockdv`. All three verify a draft
 against the greedy AR argmax, so a sampled byte can never equal the prediction it is checked

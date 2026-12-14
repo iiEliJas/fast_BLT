@@ -6,14 +6,18 @@
 // Order of operations matters and matches common practice:
 //   1. apply no-repeat-ngram bans
 //   2. apply the repeat penalty to already-seen tokens
-//   3. divide logits by the temperature
-//   4. softmax
-//   5. keep the top-k logits (if top_k > 0)
-//   6. keep the smallest prefix whose mass reaches top_p (if top_p in (0,1))
-//   7. draw from the remaining set
+//   3. if temperature <= 0 and top_p <= 0: return the highest-scoring
+//      non-banned byte (no softmax, no RNG draw)
+//   4. divide logits by the temperature
+//   5. softmax
+//   6. keep the top-k logits (if top_k > 0)
+//   7. keep the smallest prefix whose mass reaches top_p (if top_p in (0,1))
+//   8. draw from the remaining set
 //
 // Doing the bans before the penalty keeps the ban absolute: a token that is
 // banned cannot come back because penalising other tokens changed the softmax.
+// temperature <= 0 means argmax, but the penalty and ngram ban still apply;
+// top_p > 0 opts into sampling even at temperature 0.
 #ifndef BLT_CORE_DECODE_SELECT_H
 #define BLT_CORE_DECODE_SELECT_H
 
@@ -25,7 +29,7 @@ extern "C" {
 #include <stdint.h>
 
 typedef struct {
-    float temperature;      // <= 0 selects greedy argmax and skips steps 2-6
+    float temperature;      // <= 0 selects argmax (with bans/penalty) unless top_p > 0
     float top_p;            // <= 0 disables nucleus truncation
     size_t top_k;           // 0 disables; keep only the top-k logits
     float repeat_penalty;   // < 1.0 disables; applies to tokens already emitted
@@ -52,7 +56,8 @@ int blt_decode_is_sampling(const blt_decode_options *o);
 // history must include the prompt: the repeat penalty and the ngram ban both
 // operate on everything emitted so far, not just the generated tail. rng must
 // be a live splitmix64 state; it is advanced only when sampling actually runs,
-// so greedy decoding leaves the stream untouched.
+// so greedy decoding (including deterministic penalty and ngram bans) leaves
+// the stream untouched.
 uint8_t blt_decode_select(const blt_decode_options *o, const float *logits, size_t vocab_size, const uint8_t *history,
                           size_t history_len, uint64_t *rng);
 

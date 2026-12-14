@@ -75,11 +75,28 @@ uint8_t blt_decode_select(const blt_decode_options *o, const float *logits, size
         }
         work[v] = x;
     }
+    // temperature <= 0 and top_p <= 0 is deterministic argmax: the bans and the
+    // penalty still apply, but no softmax or RNG draw happens. top_p > 0 opts
+    // into nucleus sampling even when temperature is 0.
+    if (o->temperature <= 0.0f && o->top_p <= 0.0f) {
+        size_t best = 0;
+        int have = 0;
+        for (size_t v = 0; v < vocab_size; v++) {
+            if (banned[v]) continue;
+            if (!have || work[v] > work[best]) {
+                best = v;
+                have = 1;
+            }
+        }
+        free(banned);
+        free(work);
+        return (uint8_t)best;
+    }
     free(banned);
 
-    // temperature <= 0 means "no rescaling". That is distinct from the greedy
-    // fast path: the penalty and the ngram ban can pull a run onto this path on
-    // their own, and dividing by zero here would turn every logit into inf/NaN.
+    // Reaching here means temperature > 0 or top_p > 0. temperature <= 0 means
+    // "no rescaling" rather than dividing by zero, which would turn every logit
+    // into inf/NaN.
     const float inv_t = (o->temperature > 0.0f) ? 1.0f / o->temperature : 1.0f;
     for (size_t v = 0; v < vocab_size; v++) work[v] *= inv_t;
 
