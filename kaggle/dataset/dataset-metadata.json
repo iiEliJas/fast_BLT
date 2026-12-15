@@ -1,0 +1,6 @@
+{
+  "title": "fBLT Simple English Wikipedia corpus",
+  "subtitle": "Byte corpus, entropy LM, and source snapshot for the 30.9M run",
+  "id": "__KAGGLE_USER__/fblt-simplewiki",
+  "licenses": [{"name": "CC-BY-SA-4.0"}]
+}

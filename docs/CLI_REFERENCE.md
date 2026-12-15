@@ -403,6 +403,7 @@ build/train_blt_d --corpus data/train.bin --steps 2000 --grad-accum 4 \
 | `--save-optim PATH` | Write AdamW moments and step counter alongside the weights |
 | `--load-optim PATH` | Restore AdamW moments and step counter (requires `--load-weights`) |
 | `--start-step N` | Absolute step to start at; defaults to the value stored in `--load-optim`, else 0 |
+| `--stop-step N` | Stop at absolute step N; `--steps` still sets the schedule horizon, so the LR curve is unchanged |
 | `--eval-corpus FILE` | Held-out corpus for causal BPB eval |
 | `--eval-windows N` | Eval window count (default 200) |
 | `--eval-skip N` | Bytes to skip before first eval window |
@@ -460,7 +461,7 @@ leaves the previous checkpoint intact. Layout, pointer semantics, metadata field
 [docs/CHECKPOINTS.md](CHECKPOINTS.md).
 Fraction-based schedules (`--lr-decay`, `--t-warmup-hi`) use `start_step + steps` as the planned end,
 so they behave as if the whole thing had been one continuous run. `--start-step N` overrides the
-stored counter if you need to.
+stored counter if you need to. `--stop-step` ends an invocation early without moving that horizon.
 
 The optimizer snapshot is a separate file with its own header and per-tensor shapes, so it never
 changes the weight checkpoint format and existing checkpoints keep loading.
@@ -536,6 +537,7 @@ enabling either. Measurements and rationale: `docs/experiments/E002_loss_normali
 | Flag | Description |
 |------|-------------|
 | `--entropy-patches` | Segment with entropy LM + patcher |
+| `--entropy-threshold F` | Global entropy split threshold in nats (default 3.0). Corpus-specific: lower = shorter patches. Tune with `entropy_lm_eval --threshold` to ~5 bytes/patch |
 | `--train-entropy-lm PATH` | Train standalone entropy LM, save to PATH |
 | `--entropy-lm PATH` | Load pretrained entropy-LM weights |
 
@@ -626,19 +628,22 @@ They apply in this order, which matters when several are combined:
 
 1. `--no-repeat-ngram` bans
 2. `--repeat-penalty` on already-emitted bytes
-3. divide by `--temperature`
-4. softmax
-5. keep the top-`--top-k` logits (if `--top-k > 0`)
-6. keep the smallest prefix whose mass reaches `--top-p`
-7. draw
+3. with `--temperature 0` and `--top-p 0`: return the highest-scoring byte that is
+   not banned, with no softmax and no draw
+4. divide by `--temperature`
+5. softmax
+6. keep the top-`--top-k` logits (if `--top-k > 0`)
+7. keep the smallest prefix whose mass reaches `--top-p`
+8. draw
 
 Bans come before the penalty so a banned byte stays banned regardless of how the
 softmax shifts. If the history is short enough that the ban would cover the whole
-alphabet, the ban is dropped rather than leaving nothing to sample from.
+alphabet, the ban is dropped rather than leaving nothing to draw from.
 
 `--repeat-penalty` and `--no-repeat-ngram` are deterministic on their own: with
 `--temperature 0` and `--top-p 0` they still run, so you get repeatable output with
-repetition suppressed.
+repetition suppressed. Setting `--top-p` above 0 opts into nucleus sampling even
+when `--temperature` is 0.
 
 These flags are rejected for `selfspec`, `blockdiff`, and `blockdv`. All three verify a draft
 against the greedy AR argmax, so a sampled byte can never equal the prediction it is checked

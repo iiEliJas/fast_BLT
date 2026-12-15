@@ -1,0 +1,97 @@
+# BLT-D on Simple English Wikipedia, 30.9M parameters, 512-byte window.
+#
+# Corpus: wikimedia/wikipedia 20231101.simple, prepared with
+#   python fblt/scripts/prep_wikipedia.py --config 20231101.simple --out-dir data/simplewiki
+# 241,787 articles, 255.8 MB train / 13.4 MB heldout, seed-42 shuffle.
+#
+# Doc boundaries are off on purpose. Article lengths are short (median 516 B),
+# so --doc-boundaries mask drops every article shorter than the window: 114,054
+# of 229,697 train documents, 22% of the bytes (docs/DATA.md documents the rule).
+# Flat windows cover all 255.8 MB and 499,674 windows per epoch; a window
+# straddles at most one article boundary every ~2 windows, which the newline
+# separator makes harmless. Evaluation slices flat windows either way.
+#
+# lr 5e-5 keeps the Adam update scale at lr*sqrt(params) ~= 0.28, the value
+# docs/experiments/E003_paper_loss_probe.md validated at 7.8M. max-norm is
+# measured, not guessed: 500 steps at this lr/threshold gave pre-clip gradient
+# norms of 5.1k-14.9k past the initial transient (28k at step 100), so 20000
+# sits just above the steady-state max and clipping stays inert after warmup.
+# Re-measure with --grad-norm-log if the window or mask schedule changes.
+#
+# The entropy LM is corpus-specific, so it is trained on this corpus first:
+#   build/train_blt_d --corpus data/simplewiki/train.bin --backend cpu \
+#     --train-entropy-lm runs/simplewiki/entropy_lm.fblt \
+#     --steps 20000 --window 512 --lr 0.1
+# The 3.0-nat split threshold tuned on TinyStories yields 10.7 bytes/patch here
+# (wiki text is higher entropy), 2x the paper's ~5. An entropy_lm_eval sweep
+# over train and heldout put 2.5 nats at 5.3 and 5.1 bytes/patch respectively,
+# so entropy-threshold below is 2.5. Re-check if the entropy LM is retrained.
+
+corpus: data/simplewiki/train.bin
+eval-corpus: data/simplewiki/heldout.bin
+
+embed: 512
+hidden: 1024
+enc-layers: 2
+glob-layers: 6
+dec-layers: 2
+cross-attn: all
+
+diffusion: 1
+block-size: 4
+window: 512
+
+# Total optimizer steps across every session; the cosine schedule spans this
+# figure, so change it only before the first resumed run (or restart the run).
+# 500k = 1.0 epoch over the 499,674 flat windows. At the measured 0.37 s/step
+# (4060, fp32, threshold 2.5) that is ~51 h; a T4 is slower, so calibrate after
+# session 1 and rewrite this if the budget will not cover a full cosine.
+steps: 500000
+
+optimizer: adamw
+lr: 0.00005
+lr-schedule: cosine
+warmup-steps: 2000
+min-lr: 0.000005
+beta1: 0.9
+beta2: 0.999
+eps: 1.0e-8
+weight-decay: 0.01
+max-norm: 20000
+
+paper-loss: 1
+mask-scale: 1.0
+t-min: 0.1
+t-warmup-hi: 0.25
+t-hi-start: 0.8
+d0-mode: learned
+
+seed: 11
+report-every: 500
+
+# FP32: 2/8/2 in fp16 went NaN at lr 1e-4 by step 30 on the 4060 (fp32 stable,
+# fp16 stable only at 1e-5). fp16 measured no faster on this workload.
+dtype: fp32
+
+scratch-mb: 1024
+cuda-scratch-mb: 512
+model-mb: 2048
+
+entropy-patches: true
+entropy-threshold: 2.5
+entropy-lm: runs/simplewiki/entropy_lm.fblt
+
+# Quoted: unquoted `off` is a YAML 1.1 boolean and would reach the trainer as "False".
+doc-boundaries: "off"
+
+monitor-every: 5000
+monitor-windows: 48
+eval-windows: 500
+eval-every: 5000
+eval-skip: 0
+
+# A 30.9M save is ~123 MB of weights plus ~247 MB of AdamW state; old step_*
+# files are not pruned by the trainer, so a Kaggle session keeps only the
+# newest pair (kaggle/kernel/train.py prunes them after each Hub sync).
+save-dir: runs/simplewiki_30m
+save-every: 2000

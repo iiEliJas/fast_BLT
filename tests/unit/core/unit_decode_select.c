@@ -187,6 +187,7 @@ static int test_repeat_penalty_suppresses_seen(void) {
 static int test_no_repeat_ngram_bans_completion(void) {
     blt_decode_options o;
     blt_decode_options_defaults(&o);
+    o.temperature = 1.0f;
     o.no_repeat_ngram = 3;
 
     // Context {1,2} already appeared twice, once followed by 9 and once by 8.
@@ -241,6 +242,118 @@ static int test_edge_cases_do_not_break(void) {
     return 1;
 }
 
+// Penalty alone at temperature 0 and top_p 0 is deterministic argmax over the
+// penalised logits, independent of the RNG seed.
+static int test_penalty_alone_is_deterministic_argmax(void) {
+    float logits[VOCAB];
+    for (size_t i = 0; i < VOCAB; i++) logits[i] = -20.0f;
+    logits[10] = 6.0f;
+    logits[200] = 4.0f;
+
+    const uint8_t history[1] = {10};
+    blt_decode_options o;
+    blt_decode_options_defaults(&o);
+    o.repeat_penalty = 2.0f;
+    TEST_ASSERT(o.temperature == 0.0f);
+    TEST_ASSERT(o.top_p == 0.0f);
+    TEST_ASSERT(blt_decode_is_sampling(&o) == 1);
+
+    // Unpenalised argmax is the seen byte 10.
+    TEST_ASSERT(argmax_of(logits, VOCAB) == 10);
+
+    uint64_t rng_a = 11, rng_b = 999;
+    const uint8_t a = blt_decode_select(&o, logits, VOCAB, history, 1, &rng_a);
+    const uint8_t b = blt_decode_select(&o, logits, VOCAB, history, 1, &rng_b);
+    TEST_ASSERT(a == b);
+    TEST_ASSERT(a == 200);
+    TEST_ASSERT(rng_a == 11);
+    TEST_ASSERT(rng_b == 999);
+
+    // Equals argmax of the penalised logits, computed independently.
+    float penalised[VOCAB];
+    for (size_t i = 0; i < VOCAB; i++) penalised[i] = logits[i];
+    penalised[10] = logits[10] / o.repeat_penalty;
+    TEST_ASSERT(a == (uint8_t)argmax_of(penalised, VOCAB));
+    return 1;
+}
+
+// Ngram ban alone at temperature 0 returns the highest-scoring non-banned byte
+// and leaves the RNG state untouched.
+static int test_ngram_ban_alone_is_deterministic_and_skips_rng(void) {
+    float logits[VOCAB];
+    for (size_t i = 0; i < VOCAB; i++) logits[i] = -20.0f;
+    logits[9] = 10.0f;
+    logits[42] = 5.0f;
+
+    // Trailing context {1,2} was followed by 9 earlier, so 9 is banned.
+    const uint8_t history[] = {1, 2, 9, 1, 2};
+    blt_decode_options o;
+    blt_decode_options_defaults(&o);
+    o.no_repeat_ngram = 3;
+    TEST_ASSERT(blt_decode_is_sampling(&o) == 1);
+
+    uint64_t rng = 1234567;
+    const uint64_t before = rng;
+    const uint8_t got = blt_decode_select(&o, logits, VOCAB, history, 5, &rng);
+    TEST_ASSERT(got == 42);
+    TEST_ASSERT(got != 9);
+    TEST_ASSERT(rng == before);
+    return 1;
+}
+
+// When the ban covers every byte the ban table is dropped and argmax still
+// yields a valid byte.
+static int test_all_banned_fallback_returns_valid_byte(void) {
+    uint8_t history[513];
+    size_t n = 0;
+    for (size_t b = 0; b < VOCAB; b++) {
+        history[n++] = 7;
+        history[n++] = (uint8_t)b;
+    }
+    history[n++] = 7;
+
+    float logits[VOCAB];
+    for (size_t i = 0; i < VOCAB; i++) logits[i] = 0.0f;
+    logits[123] = 5.0f;
+
+    blt_decode_options o;
+    blt_decode_options_defaults(&o);
+    o.no_repeat_ngram = 2;
+
+    uint64_t rng = 77;
+    const uint8_t got = blt_decode_select(&o, logits, VOCAB, history, n, &rng);
+    TEST_ASSERT(got == 123);
+    TEST_ASSERT(rng == 77);
+    return 1;
+}
+
+// With temperature > 0 the penalty and ngram ban must still route through the
+// stochastic path and vary across seeds.
+static int test_positive_temperature_still_samples_with_knobs(void) {
+    float logits[VOCAB];
+    for (size_t i = 0; i < VOCAB; i++) logits[i] = 0.001f * (float)i;
+    const uint8_t history[5] = {5, 5, 5, 5, 5};
+
+    blt_decode_options o;
+    blt_decode_options_defaults(&o);
+    o.temperature = 1.0f;
+    o.repeat_penalty = 1.2f;
+    o.no_repeat_ngram = 4;
+
+    int differ = 0;
+    for (int trial = 0; trial < 32; trial++) {
+        uint64_t sa = 11, sb = 11, sc = 999;
+        const uint8_t p = blt_decode_select(&o, logits, VOCAB, history, 5, &sa);
+        const uint8_t q = blt_decode_select(&o, logits, VOCAB, history, 5, &sb);
+        const uint8_t r = blt_decode_select(&o, logits, VOCAB, history, 5, &sc);
+        TEST_ASSERT(p == q);
+        TEST_ASSERT(p != 5);
+        if (p != r) differ = 1;
+    }
+    TEST_ASSERT(differ == 1);
+    return 1;
+}
+
 int run_decode_select_tests(void) {
     int ok = 1;
     ok &= test_defaults_are_greedy();
@@ -250,6 +363,10 @@ int run_decode_select_tests(void) {
     ok &= test_repeat_penalty_suppresses_seen();
     ok &= test_no_repeat_ngram_bans_completion();
     ok &= test_edge_cases_do_not_break();
+    ok &= test_penalty_alone_is_deterministic_argmax();
+    ok &= test_ngram_ban_alone_is_deterministic_and_skips_rng();
+    ok &= test_all_banned_fallback_returns_valid_byte();
+    ok &= test_positive_temperature_still_samples_with_knobs();
     printf("    decode_select: sampling knobs verified\n");
     return ok;
 }

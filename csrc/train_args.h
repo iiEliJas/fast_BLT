@@ -46,13 +46,15 @@ typedef struct {
     const char *load_optim_path;
     // --save-dir seeds save_path / save_optim_path / save_best_path /
     // save_best_optim_path when the explicit flags are absent. The generated
-    // templates live in this struct so no pointer ever refers to argv or to a
-    // buffer that dies with parse_args.
+    // templates live in process-static storage (train_args.c) so no pointer
+    // refers to argv or to a buffer that dies with parse_args: args_t is
+    // returned by value, and gcc may copy it out of a temporary.
     const char *save_dir;
     int resume_mode;
-    char save_dir_paths[4][BLT_TRAIN_PATH_MAX];
     size_t start_step;
     int start_step_given;
+    size_t stop_step;
+    int stop_step_given;
     size_t eval_skip;
     size_t monitor_every;
     size_t monitor_windows;
@@ -75,6 +77,10 @@ typedef struct {
     size_t mask_late_step;
     float mask_late_scale;
     int entropy_patches;
+    // Global entropy threshold in nats for --entropy-patches segmentation.
+    // Corpus- and entropy-LM-specific: the patch split is H(x_i) > this value,
+    // so a lower threshold yields shorter patches. 3.0 matches TinyStories.
+    float entropy_threshold;
     int use_cuda;
     size_t enc_layers;
     size_t glob_layers;

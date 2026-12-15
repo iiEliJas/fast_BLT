@@ -49,6 +49,12 @@ def test_train_roundtrip():
     assert "--deterministic" in argv
     assert "--entropy-patches" in argv
 
+    # entropy-threshold defaults to 3.0 and is omitted unless overridden
+    assert "--entropy-threshold" not in argv
+    thr_argv = TrainConfig(corpus="data/train.bin", entropy_threshold=2.5).to_argv()
+    idx = thr_argv.index("--entropy-threshold")
+    assert thr_argv[idx + 1] == "2.5"
+
     # Diffusion is int 0, default is 1, should appear
     assert "--diffusion" in argv
 
@@ -61,6 +67,12 @@ def test_train_roundtrip():
     assert "--grad-norm-log" not in default_argv
     assert "--entropy-lm" not in default_argv
     assert "--train-entropy-lm" not in default_argv
+    assert "--stop-step" not in default_argv
+
+    # Optional int: stop_step emits its value when set
+    stop_argv = TrainConfig(corpus="data/train.bin", stop_step=12000).to_argv()
+    idx = stop_argv.index("--stop-step")
+    assert stop_argv[idx + 1] == "12000"
 
     # Optional list: lr_decay_steps
     cfg2 = TrainConfig(corpus="data/train.bin", lr_decay_steps=[2000, 4000])

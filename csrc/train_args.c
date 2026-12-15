@@ -73,6 +73,7 @@ static void usage(void) {
                     "\n"
                     "entropy patching:\n"
                     "  --entropy-patches       enable entropy-LM patcher segmentation\n"
+                    "  --entropy-threshold F   patch split entropy in nats (default 3.0)\n"
                     "  --train-entropy-lm FILE train entropy LM and save to FILE\n"
                     "  --entropy-lm FILE       load pretrained entropy-LM weights\n"
                     "\n"
@@ -94,6 +95,7 @@ static void usage(void) {
                     "  --load-optim PATH       restore AdamW moments + step counter (needs --load-weights)\n"
                     "  --start-step N          absolute step to start at; defaults to the value stored in\n"
                     "                         --load-optim, else 0\n"
+                    "  --stop-step N           stop at absolute step N; --steps still sets the schedule horizon\n"
                     "  --report-every K        print every K steps (default 25)\n"
                     "\n"
                     "logging (diagnostic, all optional):\n"
@@ -105,6 +107,13 @@ static void usage(void) {
                     "  --loss-log FILE             per-optimizer-step loss (micro-batch average)\n");
     exit(1);
 }
+
+// Process-lifetime storage for the --save-dir templates. parse_args returns
+// args_t by value, and gcc may build it in a temporary then copy it out; any
+// pointer into a->save_dir_paths would then point at that dead temporary and
+// read back as an empty string after the stack is reused. File-scope storage
+// outlives every copy, the same reason blt_resolve_resume uses statics.
+static char save_dir_paths[4][BLT_TRAIN_PATH_MAX];
 
 // Builds "<dir>/checkpoints/<leaf>" into buf, refusing a truncated result.
 static void save_dir_path(char *buf, const char *dir, const char *leaf) {
@@ -124,12 +133,12 @@ static void apply_save_dir(args_t *a) {
     if (a->save_dir == NULL) return;
 
     if (a->save_path == NULL) {
-        save_dir_path(a->save_dir_paths[0], a->save_dir, "step_%06d.fblt");
-        a->save_path = a->save_dir_paths[0];
+        save_dir_path(save_dir_paths[0], a->save_dir, "step_%06d.fblt");
+        a->save_path = save_dir_paths[0];
     }
     if (a->save_optim_path == NULL) {
-        save_dir_path(a->save_dir_paths[1], a->save_dir, "step_%06d.fbop");
-        a->save_optim_path = a->save_dir_paths[1];
+        save_dir_path(save_dir_paths[1], a->save_dir, "step_%06d.fbop");
+        a->save_optim_path = save_dir_paths[1];
     }
     // Best checkpoints get their own names: a periodic or end-of-run save of the
     // same step must not overwrite the file best.txt points at, or the winning
@@ -138,12 +147,12 @@ static void apply_save_dir(args_t *a) {
     // itself enforces, so mirror that gate here instead of defaulting a path
     // that would then trip the --eval-every check.
     if (a->save_best_path == NULL && a->eval_path != NULL && a->eval_every > 0) {
-        save_dir_path(a->save_dir_paths[2], a->save_dir, "best_%06d.fblt");
-        a->save_best_path = a->save_dir_paths[2];
+        save_dir_path(save_dir_paths[2], a->save_dir, "best_%06d.fblt");
+        a->save_best_path = save_dir_paths[2];
     }
     if (a->save_best_optim_path == NULL && a->save_best_path != NULL) {
-        save_dir_path(a->save_dir_paths[3], a->save_dir, "best_%06d.fbop");
-        a->save_best_optim_path = a->save_dir_paths[3];
+        save_dir_path(save_dir_paths[3], a->save_dir, "best_%06d.fbop");
+        a->save_best_optim_path = save_dir_paths[3];
     }
 }
 
@@ -171,6 +180,10 @@ args_t parse_args(int argc, char **argv) {
                 .load_path = NULL,
                 .save_dir = NULL,
                 .resume_mode = BLT_RESUME_OFF,
+                .start_step = 0,
+                .start_step_given = 0,
+                .stop_step = 0,
+                .stop_step_given = 0,
                 .eval_skip = 0,
                 .monitor_every = 2000,
                 .monitor_windows = 24,
@@ -190,6 +203,7 @@ args_t parse_args(int argc, char **argv) {
                 .mask_late_step = 0,
                 .mask_late_scale = 1.0f,
                 .entropy_patches = 0,
+                .entropy_threshold = 3.0f,
                 .train_entlm = NULL,
                 .entropy_lm = NULL,
                 .use_cuda = 0,
@@ -264,6 +278,9 @@ args_t parse_args(int argc, char **argv) {
         else if (!strcmp(argv[i], "--start-step") && i + 1 < argc) {
             a.start_step = strtoull(argv[++i], NULL, 10);
             a.start_step_given = 1;
+        } else if (!strcmp(argv[i], "--stop-step") && i + 1 < argc) {
+            a.stop_step = strtoull(argv[++i], NULL, 10);
+            a.stop_step_given = 1;
         } else if (!strcmp(argv[i], "--eval-corpus") && i + 1 < argc) a.eval_path = argv[++i];
         else if (!strcmp(argv[i], "--eval-windows") && i + 1 < argc) a.eval_windows = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--eval-skip") && i + 1 < argc) a.eval_skip = strtoull(argv[++i], NULL, 10);
@@ -298,6 +315,7 @@ args_t parse_args(int argc, char **argv) {
         else if (!strcmp(argv[i], "--mask-late-step") && i + 1 < argc) a.mask_late_step = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--mask-late-scale") && i + 1 < argc) a.mask_late_scale = atof(argv[++i]);
         else if (!strcmp(argv[i], "--entropy-patches")) a.entropy_patches = 1;
+        else if (!strcmp(argv[i], "--entropy-threshold") && i + 1 < argc) a.entropy_threshold = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--train-entropy-lm") && i + 1 < argc) a.train_entlm = argv[++i];
         else if (!strcmp(argv[i], "--entropy-lm") && i + 1 < argc) a.entropy_lm = argv[++i];
         else if (!strcmp(argv[i], "--backend") && i + 1 < argc) {

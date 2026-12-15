@@ -126,7 +126,7 @@ double window_causal_ce(blt_arena *arena, const blt_model *model, const uint8_t 
 
 int window_novel_masked(blt_arena *scratch, blt_arena *seg_arena, const blt_model *model, blt_entropy_lm *lm,
                         const uint8_t *text, size_t N, const blt_patch_info *patches, size_t M, size_t B,
-                        int use_entropy, blt_d0_mode d0m, blt_novel_metrics *out) {
+                        int use_entropy, float threshold_global, blt_d0_mode d0m, blt_novel_metrics *out) {
     memset(out, 0, sizeof(*out));
 
     // The first interior patch start clears the minimum prefix and still leaves
@@ -144,7 +144,8 @@ int window_novel_masked(blt_arena *scratch, blt_arena *seg_arena, const blt_mode
 
     blt_patch_info pp[BLT_MAX_PATCHES];
     blt_arena_reset(seg_arena);
-    size_t Mp = use_entropy ? entropy_segment(seg_arena, lm, text, P, pp, BLT_MAX_PATCHES) : fixed_stride(P, 4, pp);
+    size_t Mp = use_entropy ? entropy_segment_ex(seg_arena, lm, text, P, pp, BLT_MAX_PATCHES, threshold_global)
+                            : fixed_stride(P, 4, pp);
     if (Mp < 2 || Mp >= BLT_MAX_PATCHES) return 0;
     // The caller only ever passes a P that lands on a patch start, so the
     // final prefix patch is closed and the last closed latent is Mp-1. (masked_acc

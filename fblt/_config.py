@@ -108,6 +108,7 @@ class TrainConfig:
     lr_decay_factor: float = 0.3
 
     entropy_patches: bool = False
+    entropy_threshold: float = 3.0
     train_entropy_lm: typing.Optional[str] = None
     entropy_lm: typing.Optional[str] = None
 
@@ -129,6 +130,7 @@ class TrainConfig:
     load_weights: typing.Optional[str] = None
     load_optim: typing.Optional[str] = None
     start_step: typing.Optional[int] = None
+    stop_step: typing.Optional[int] = None
     report_every: int = 25
     cuda_scratch_mb: int = 0
     scratch_mb: int = 0

@@ -26,6 +26,7 @@
 #include "models/entropy.h"
 #include "ops/softmax.h"
 #include "train_eval.h"
+#include "tools/host_arena_size.h"
 
 #define GREEDY_TF_MAX_PATCHES 4096
 
@@ -142,6 +143,7 @@ int main(int argc, char **argv) {
     size_t max_patch_len = 16;
     int use_cuda = 0;
     size_t verify_windows = 0;
+    size_t host_mb = 0;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--checkpoint") && i + 1 < argc) checkpoint = argv[++i];
@@ -170,6 +172,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
         } else if (!strcmp(argv[i], "--verify-num-windows") && i + 1 < argc) verify_windows = (size_t)atol(argv[++i]);
+        else if (!strcmp(argv[i], "--host-mb") && i + 1 < argc) host_mb = (size_t)atol(argv[++i]);
     }
 
     if (!checkpoint || !corpus || !dump_path) {
@@ -185,6 +188,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "  --cross-attn all|last  Cross-attention placement\n");
         fprintf(stderr, "  --diffusion 0|1      Diffusion mode (default 1)\n");
         fprintf(stderr, "  --backend cpu|cuda   Compute backend (default cpu)\n");
+        fprintf(stderr, "  --host-mb N          Host arena MiB (default: 2x weights, 64 floor, 8192 ceiling)\n");
         return 1;
     }
 
@@ -199,9 +203,25 @@ int main(int argc, char **argv) {
     fread(data, 1, data_len, f);
     fclose(f);
 
+    // The host arena holds the checkpoint weights plus the entropy LM before
+    // the CUDA upload. A fixed 64 MiB request overflowed on any checkpoint
+    // bigger than ~60 MiB, so derive it from the on-disk weight volume
+    // (--host-mb overrides).
+    long ckpt_size = fsize(checkpoint);
+    if (ckpt_size <= 0) {
+        fprintf(stderr, "Error: cannot read checkpoint '%s'\n", checkpoint);
+        return 1;
+    }
+    long entropy_lm_size = entropy_lm_path ? fsize(entropy_lm_path) : 0;
+    uint64_t weights_bytes = (uint64_t)ckpt_size + (entropy_lm_size > 0 ? (uint64_t)entropy_lm_size : 0);
+    size_t host_bytes = host_mb > 0 ? host_mb * 1024ULL * 1024ULL : blt_host_arena_bytes(weights_bytes);
+    fprintf(stderr, "[GREEDY_TF] weights on disk: %llu MiB, host arena: %llu MiB\n",
+            (unsigned long long)(weights_bytes / (1024ULL * 1024ULL)),
+            (unsigned long long)(host_bytes / (1024ULL * 1024ULL)));
+
     blt_backend dev = use_cuda ? BLT_BACKEND_CUDA : BLT_BACKEND_CPU;
     blt_arena *arena = blt_arena_create(1024ULL * 1024 * 1024, dev);
-    blt_arena *host_arena = blt_arena_create(64 * 1024 * 1024, BLT_BACKEND_CPU);
+    blt_arena *host_arena = use_cuda ? blt_arena_create(host_bytes, BLT_BACKEND_CPU) : NULL;
 
     blt_model_config cfg;
     blt_model_config_defaults(&cfg, embed, hidden, enc_layers, glob_layers, dec_layers, window, cross_last);
