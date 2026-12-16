@@ -370,6 +370,44 @@ build/train_blt_d --corpus data/train.bin --steps 2000 --grad-accum 4 \
 
 `configs/train/production_grad_accum.yaml` is a ready-to-run four-way accumulation config.
 
+### Distributed data-parallel
+
+Runs one process per GPU over NCCL (file-based rendezvous, no MPI). The global sample stream is
+sharded by stride: global sample `g` belongs to rank `g % world_size` at local position
+`g / world_size`. A step consumes `grad_accum * world_size` windows
+(`grad_accum * world_size * window` bytes); `--steps` is still the step horizon, so the cosine
+schedule is unchanged. Requires a `-DUSE_NCCL=ON` CUDA build (`build-nccl/`) and
+`--backend cuda`.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--world-size N` | `$WORLD_SIZE` or 1 | Number of processes; an absent flag falls back to the environment |
+| `--rank N` | `$RANK` or 0 | This process's rank in `[0, world_size)` |
+| `--dist-init-file PATH` | none | File rendezvous; rank 0 publishes the NCCL id and the peers poll it. Required when `world_size > 1` |
+| `--dist-timeout SEC` | 300 | Rendezvous wait before aborting |
+| `--local-device N` | -1 | `cudaSetDevice(N)` before NCCL init; -1 leaves `CUDA_VISIBLE_DEVICES` alone |
+| `--dump-grads PATH` | none | Write the post-reduction gradients as raw f32 in visitor order at the first step, then continue (debug) |
+| `--allow-world-change` | off | Resume a checkpoint recorded under a different `world_size` |
+
+Gradient all-reduce happens before clipping, so every rank clips with the same scale; the summed
+gradient is divided by `world_size` to form the mean. `--world-size 1` is the ordinary
+single-process path: no collective, no rendezvous file, no device call, and the log output is
+unchanged. Checkpoints record `world_size`; resuming under a different value is fatal unless
+`--allow-world-change` is set, because tokens/step and the cosine horizon would change.
+
+```bash
+# rank 0 then rank 1, one GPU each; remove a stale rendezvous file first
+rm -f /tmp/nccl.id
+CUDA_VISIBLE_DEVICES=0 build-nccl/train_blt_d --corpus data/train.bin --backend cuda \
+  --world-size 2 --rank 0 --dist-init-file /tmp/nccl.id --steps 2000 &
+CUDA_VISIBLE_DEVICES=1 build-nccl/train_blt_d --corpus data/train.bin --backend cuda \
+  --world-size 2 --rank 1 --dist-init-file /tmp/nccl.id --steps 2000 &
+wait
+```
+
+`scripts/dist_check.sh` proves the sharded gradient equals the single-process gradient for one
+step on a single GPU (two ranks on one device need `NCCL_MULTI_RANK_GPU_ENABLE=1`).
+
 ### Mode Selection
 
 | Flag | Default | Description |

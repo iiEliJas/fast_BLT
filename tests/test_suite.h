@@ -103,4 +103,7 @@ int run_host_arena_size_tests(void);
 int run_device_info_tests(void);
 int run_platform_time_tests(void);
 int run_train_args_lifetime_tests(void);
+
+int run_dist_shard_tests(void);
+int run_dist_grad_plan_tests(void);
 #endif // BLT_TEST_SUITE_H
