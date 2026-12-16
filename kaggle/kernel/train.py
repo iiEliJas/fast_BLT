@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+import site
 import subprocess
 import sys
 import tarfile
@@ -28,6 +29,20 @@ MODE = "train"
 # it must not change after the first real session.
 GLOBAL_STEPS = 500000
 CALIB_STEPS = 200
+
+# NvidiaTeslaT4 is two T4s. One rank per GPU when the build links NCCL; without
+# NCCL the driver falls back to a single process.
+DIST_WORLD = 2
+DIST_TIMEOUT = 300.0
+# Seconds a surviving rank gets between SIGTERM and SIGKILL when its peer fails.
+KILL_GRACE = 10
+# Bytes per training window (configs/train/simplewiki_30m.yaml sets window: 512).
+WINDOW_BYTES = 512
+
+# A checkpoint records the world_size that wrote it and resuming under a
+# different one is fatal, because tokens/step and the cosine horizon move.
+# Set True for the first session after switching an existing run to two ranks.
+ALLOW_WORLD_CHANGE = False
 
 # T4 calibration: 1488 B/s, 335 ms/step at 30.9M params, 5.28 B/patch.
 # One epoch is 499,674 windows. This constant bounds a single session; the
@@ -97,26 +112,101 @@ def prepare_source():
     raise SystemExit(f"source snapshot missing under {INPUT} (mounted: {found})")
 
 
+def nccl_candidates():
+    # (include dir, lib dir) pairs in search order: the runtime bundled with the
+    # torch wheel under each site-packages root, then /usr/local dist-packages,
+    # then the system package and the CUDA toolkit.
+    roots = []
+    try:
+        roots.extend(site.getsitepackages())
+    except Exception:
+        pass
+    pyver = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    for prefix in dict.fromkeys((sys.prefix, sys.base_prefix)):
+        roots.append(str(Path(prefix) / "lib" / pyver / "site-packages"))
+    pairs = [
+        (Path(root) / "nvidia" / "nccl" / "include", Path(root) / "nvidia" / "nccl" / "lib")
+        for root in dict.fromkeys(roots)
+    ]
+    for dist in sorted(Path("/usr/local/lib").glob("python*/dist-packages")):
+        pairs.append((dist / "nvidia" / "nccl" / "include", dist / "nvidia" / "nccl" / "lib"))
+    # Debian's libnccl2 puts nccl.h in /usr/include and the soname in the
+    # multiarch lib dir, so those two are a pair.
+    system_lib = Path("/usr/lib/x86_64-linux-gnu")
+    pairs.append((Path("/usr/include"), system_lib))
+    pairs.append((system_lib / "include", system_lib))
+    cuda = Path("/usr/local/cuda")
+    pairs.append((cuda / "include", cuda / "lib64"))
+    pairs.append(
+        (cuda / "targets" / "x86_64-linux" / "include", cuda / "targets" / "x86_64-linux" / "lib")
+    )
+    return pairs
+
+
+def find_nccl():
+    for inc, lib in nccl_candidates():
+        header = inc / "nccl.h"
+        if not header.is_file():
+            continue
+        for name in ("libnccl.so.2", "libnccl.so"):
+            so = lib / name
+            if so.exists():
+                return str(inc), str(so)
+    return None
+
+
+_NCCL_PATHS = None
+_NCCL_SEARCHED = False
+
+
+def nccl_paths():
+    global _NCCL_PATHS, _NCCL_SEARCHED
+    if _NCCL_SEARCHED:
+        return _NCCL_PATHS
+    _NCCL_SEARCHED = True
+    _NCCL_PATHS = find_nccl()
+    if _NCCL_PATHS is None:
+        searched = ", ".join(dict.fromkeys(str(inc) for inc, _ in nccl_candidates()))
+        log(f"[dist] NCCL not found: searched {searched}; falling back to world_size=1")
+    else:
+        log(f"[dist] NCCL {_NCCL_PATHS[1]} (headers {_NCCL_PATHS[0]})")
+    return _NCCL_PATHS
+
+
+def dist_world():
+    return DIST_WORLD if nccl_paths() is not None else 1
+
+
+def links_nccl(binary):
+    try:
+        out = subprocess.run(["ldd", str(binary)], capture_output=True, text=True, timeout=30)
+    except Exception:
+        return False
+    return "libnccl" in (out.stdout or "")
+
+
 def build():
     binary = BUILD / "train_blt_d"
+    nccl = nccl_paths()
     if binary.is_file():
         log(f"[build] reusing {binary}")
-        return
+        if nccl is None or links_nccl(binary):
+            return
+        log(f"[build] {binary.name} does not link libnccl; rebuilding with USE_NCCL=ON")
+        binary.unlink()
     if not (shutil.which("nvcc") or Path("/usr/local/cuda/bin/nvcc").is_file()):
         raise SystemExit("nvcc not found; the Kaggle image does not expose a CUDA toolkit")
     run_checked([sys.executable, "-m", "pip", "install", "-q", "pyyaml", "huggingface_hub"])
-    run_checked(
-        [
-            "cmake",
-            "-S",
-            SRC,
-            "-B",
-            BUILD,
-            "-DUSE_CUDA=ON",
-            "-DCMAKE_CUDA_ARCHITECTURES=75",
-            "-DCMAKE_BUILD_TYPE=Release",
-        ]
-    )
+    flags = [
+        "-DUSE_CUDA=ON",
+        "-DCMAKE_CUDA_ARCHITECTURES=75",
+        "-DCMAKE_BUILD_TYPE=Release",
+    ]
+    if nccl is not None:
+        flags.extend(
+            ["-DUSE_NCCL=ON", f"-DNCCL_INCLUDE_DIR={nccl[0]}", f"-DNCCL_LIBRARY={nccl[1]}"]
+        )
+    run_checked(["cmake", "-S", SRC, "-B", BUILD] + flags)
     run_checked(["cmake", "--build", BUILD, "--target", "train_blt_d", "-j", "4"])
     if not binary.is_file():
         raise SystemExit(f"build finished without {binary}")
@@ -277,28 +367,156 @@ def trainer_env():
     return env
 
 
+def _relay(proc, path, prefix):
+    # Kaggle only surfaces the parent's stdout, so each rank's log is tailed
+    # into it. The trainer flushes stdout after every report line, so a poll
+    # interval is enough to keep the two streams roughly interleaved.
+    with open(path, errors="replace") as fh:
+        while True:
+            line = fh.readline()
+            if line:
+                log(f"{prefix} {line.rstrip()}")
+                continue
+            if proc.poll() is not None:
+                for rest in fh.read().splitlines():
+                    log(f"{prefix} {rest}")
+                return
+            time.sleep(0.2)
+
+
+def launch_trainer(argv, world, log_dir=None, timeout=None):
+    # One child per rank, each pinned to its own GPU. The rendezvous file is
+    # removed first: a stale unique id would make a peer connect to a process
+    # that no longer exists.
+    log_dir = Path(log_dir) if log_dir is not None else RUN
+    log_dir.mkdir(parents=True, exist_ok=True)
+    init = RUN / "nccl.id"
+    if world > 1:
+        init.unlink(missing_ok=True)
+    procs = []
+    relays = []
+    handles = []
+    deadline = None if timeout is None else time.monotonic() + timeout
+    timed_out = False
+    failure = None
+    for rank in range(world):
+        env = dict(trainer_env())
+        # An inherited empty CUDA_VISIBLE_DEVICES hides every device, so set it
+        # explicitly per child rather than trusting the parent environment.
+        env["CUDA_VISIBLE_DEVICES"] = str(rank)
+        cmd = [str(BUILD / "train_blt_d")] + list(argv)
+        cmd += ["--world-size", str(world), "--rank", str(rank)]
+        if world > 1:
+            cmd += ["--dist-init-file", str(init), "--dist-timeout", str(DIST_TIMEOUT)]
+        log(f"+ CUDA_VISIBLE_DEVICES={rank} " + " ".join(cmd))
+        path = log_dir / f"train_rank{rank}.log"
+        handle = open(path, "w")
+        handles.append(handle)
+        proc = subprocess.Popen(cmd, cwd=str(SRC), env=env, stdout=handle, stderr=subprocess.STDOUT)
+        procs.append(proc)
+        thread = threading.Thread(target=_relay, args=(proc, path, f"[r{rank}]"), daemon=True)
+        thread.start()
+        relays.append(thread)
+    try:
+        while any(proc.poll() is None for proc in procs):
+            dead = [i for i, proc in enumerate(procs) if proc.poll() not in (None, 0)]
+            if dead:
+                # A failed rank leaves its peers blocked in the next all-reduce
+                # until --dist-timeout, so stop them now. Keep its own code, not
+                # the signal exit of the peers this loop terminates.
+                failure = procs[dead[0]].poll()
+                log(f"[dist] rank {dead} exited nonzero; stopping the others")
+                break
+            if deadline is not None and time.monotonic() > deadline:
+                log(f"[dist] {timeout}s wall clock reached; stopping")
+                timed_out = True
+                break
+            time.sleep(1.0)
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.terminate()
+        for proc in procs:
+            if proc.poll() is not None:
+                continue
+            try:
+                proc.wait(timeout=KILL_GRACE)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        for thread in relays:
+            thread.join(timeout=15)
+        for handle in handles:
+            handle.close()
+    codes = [proc.returncode for proc in procs]
+    if timed_out:
+        return -9
+    if failure is not None:
+        log(f"[dist] exit codes {codes}")
+        return failure
+    if any(code != 0 for code in codes):
+        log(f"[dist] exit codes {codes}")
+        return next(code for code in codes if code != 0)
+    return codes[0]
+
+
+def _steady_rates(text):
+    # The first reports carry NCCL init and warmup, so average the second half.
+    rates = [float(v) for v in re.findall(r"B/s\s+([0-9.]+)", text)]
+    steps = [float(v) for v in re.findall(r"ms/step\s+([0-9.]+)", text)]
+    if not rates:
+        return None, None
+    steady = rates[len(rates) // 2 :] or rates
+    steady_ms = steps[len(steps) // 2 :] or steps
+    ms = sum(steady_ms) / len(steady_ms) if steady_ms else 0.0
+    return sum(steady) / len(steady), ms
+
+
+def _calib_run(world):
+    argv = trainer_argv(CALIB, CALIB_STEPS, calib=True)
+    log_dir = CALIB / f"w{world}"
+    code = launch_trainer(argv, world, log_dir=log_dir, timeout=2400)
+    text = (log_dir / "train_rank0.log").read_text(errors="replace")
+    return code, text
+
+
 def run_calibration():
     if CALIB.exists():
         shutil.rmtree(CALIB)
-    argv = trainer_argv(CALIB, CALIB_STEPS, calib=True)
-    cmd = [str(BUILD / "train_blt_d")] + argv
-    log("+ " + " ".join(cmd))
-    proc = subprocess.run(
-        cmd, cwd=str(SRC), env=trainer_env(), capture_output=True, text=True, timeout=2400
-    )
-    text = (proc.stdout or "") + (proc.stderr or "")
-    log(text)
-    (WORK / "calibration.txt").write_text(text)
+    calib_txt = WORK / "calibration.txt"
+    calib_txt.write_text("")
+    world = dist_world()
+    results = {}
+    for ws in (1, world) if world > 1 else (1,):
+        code, text = _calib_run(ws)
+        with open(calib_txt, "a") as fh:
+            fh.write(f"== world_size={ws} exit={code} ==\n{text}\n")
+        rate, ms = _steady_rates(text)
+        results[ws] = (rate, ms, code)
+    rate1, ms1, code1 = results[1]
+    if rate1 is None:
+        shutil.rmtree(CALIB, ignore_errors=True)
+        raise SystemExit(f"calibration produced no B/s report at world_size=1 (exit {code1})")
+    log(f"[calib] world1: {rate1:.0f} B/s, {ms1:.1f} ms/step")
+    chosen = rate1
+    if world > 1:
+        rate2, ms2, code2 = results[world]
+        if rate2 is None:
+            log(f"[calib] world{world} failed (exit {code2}); keeping the world_size=1 numbers")
+        else:
+            # Ranks run in lockstep, so the group step time is also each rank's
+            # step time; the per-rank rate is the aggregate divided by world.
+            speedup = rate2 / rate1 if rate1 > 0 else 0.0
+            log(
+                f"[calib] world{world}: {rate2:.0f} B/s, {ms2:.1f} ms/step, "
+                f"speedup {speedup:.2f}x, per-rank {rate2 / world:.0f} B/s, "
+                f"per-rank {ms2:.1f} ms/step"
+            )
+            chosen = rate2
+    rate = chosen
+    per_session_steps = int(rate * TRAIN_SECONDS / WINDOW_BYTES)
+    total_steps = int(rate * 59.4 * 3600 / WINDOW_BYTES)
     shutil.rmtree(CALIB, ignore_errors=True)
-    if proc.returncode != 0:
-        raise SystemExit(f"calibration exited with {proc.returncode}")
-    rates = [float(v) for v in re.findall(r"B/s\s+([0-9.]+)", text)]
-    if not rates:
-        raise SystemExit("calibration produced no B/s report")
-    steady = rates[len(rates) // 2 :] or rates
-    rate = sum(steady) / len(steady)
-    per_session_steps = int(rate * TRAIN_SECONDS / 512)
-    total_steps = int(rate * 59.4 * 3600 / 512)
     log(
         f"[calib] {rate:.0f} B/s -> set STEPS_PER_SESSION={per_session_steps}; "
         f"{total_steps} steps fit in 59.4 GPU-hours, so GLOBAL_STEPS={total_steps}"
@@ -319,24 +537,22 @@ def run_training(resume):
     stop_step = None
     if STEPS_PER_SESSION > 0:
         stop_step = min(GLOBAL_STEPS, start + STEPS_PER_SESSION)
+    world = dist_world()
     lock = threading.Lock()
     stop = threading.Event()
     thread = threading.Thread(target=sync_loop, args=(api, token, lock, stop), daemon=True)
     thread.start()
     argv = trainer_argv(RUN, GLOBAL_STEPS, resume=resume, calib=False, stop_step=stop_step)
-    cmd = [str(BUILD / "train_blt_d")] + argv
-    log(f"[train] start={start} stop={stop_step} horizon={GLOBAL_STEPS}")
-    log("+ " + " ".join(cmd))
+    if ALLOW_WORLD_CHANGE:
+        argv.append("--allow-world-change")
+    # A world-2 step consumes two windows, so STEPS_PER_SESSION is derived from
+    # the aggregate rate: the same wall clock covers half the steps of world 1.
+    log(f"[train] start={start} stop={stop_step} horizon={GLOBAL_STEPS} world={world}")
+    rc = 1
     # The timeout is a safety net for the case where no stop step is set; the
     # trainer normally exits on its own and saves a clean final checkpoint.
     try:
-        try:
-            rc = subprocess.run(
-                cmd, cwd=str(SRC), env=trainer_env(), timeout=TRAIN_SECONDS + 1800
-            ).returncode
-        except subprocess.TimeoutExpired:
-            log(f"[train] {TRAIN_SECONDS + 1800}s wall clock reached; stopping")
-            rc = -9
+        rc = launch_trainer(argv, world, timeout=TRAIN_SECONDS + 1800)
     finally:
         stop.set()
         thread.join(timeout=120)
@@ -387,6 +603,7 @@ def main():
         fixed = "static char save_dir_paths" in text
         log(f"[src] train_args.c {args_src.stat().st_size} B, save-dir-static={fixed}")
     build()
+    log(f"[dist] world_size={dist_world()}")
     if MODE == "calibrate":
         run_calibration()
     elif MODE == "train":

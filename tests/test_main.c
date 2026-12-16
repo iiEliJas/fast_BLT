@@ -51,6 +51,8 @@ int main(void) {
         {"device info table", run_device_info_tests},
         {"platform time", run_platform_time_tests},
         {"train args lifetime", run_train_args_lifetime_tests},
+        {"dist sample sharding", run_dist_shard_tests},
+        {"dist grad plan", run_dist_grad_plan_tests},
     };
 
     const test_case model_tests[] = {

@@ -1,6 +1,7 @@
 # Build artifacts
 build/
 build-cuda/
+build-nccl/
 bin/
 bin-cuda/
 obj/

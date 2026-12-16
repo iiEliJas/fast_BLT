@@ -13,6 +13,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 # -- Options -----------------------------------------------------------------
 option(USE_CUDA "Enable CUDA backend (Linux + NVIDIA GPU required)" OFF)
+option(USE_NCCL "Enable NCCL gradient all-reduce for multi-GPU data-parallel training (requires USE_CUDA)" OFF)
 
 # -- CUDA Setup --------------------------------------------------------------
 if(USE_CUDA)
@@ -32,6 +33,44 @@ if(USE_CUDA)
   set(CMAKE_CUDA_STANDARD 17)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
   add_compile_definitions(BLT_WITH_CUDA)
+endif()
+
+# -- NCCL Setup (optional multi-process transport) ---------------------------
+if(USE_NCCL AND NOT USE_CUDA)
+  message(FATAL_ERROR "USE_NCCL requires USE_CUDA=ON")
+endif()
+if(USE_NCCL)
+  # The Python wheel ships libnccl.so.2 without the libnccl.so dev symlink, so
+  # both the plain name and the versioned soname are searched. NCCL_ROOT and an
+  # explicit -DNCCL_INCLUDE_DIR / -DNCCL_LIBRARY still win.
+  file(GLOB _BLT_VENV_NCCL "${CMAKE_SOURCE_DIR}/pysrc/.venv/lib/python*/site-packages/nvidia/nccl")
+  if(NOT NCCL_INCLUDE_DIR)
+    find_path(NCCL_INCLUDE_DIR nccl.h
+      HINTS ${NCCL_ROOT} $ENV{NCCL_ROOT} ${_BLT_VENV_NCCL}
+      PATH_SUFFIXES include
+      PATHS /usr/local/cuda/include /usr/include /opt/nccl/include
+    )
+  endif()
+  if(NOT NCCL_LIBRARY)
+    find_library(NCCL_LIBRARY
+      NAMES nccl libnccl.so.2
+      HINTS ${NCCL_ROOT} $ENV{NCCL_ROOT} ${_BLT_VENV_NCCL}
+      PATH_SUFFIXES lib lib64
+      PATHS /usr/local/cuda/lib64 /usr/lib/x86_64-linux-gnu /opt/nccl/lib
+    )
+  endif()
+  if(NOT NCCL_INCLUDE_DIR)
+    message(FATAL_ERROR "USE_NCCL=ON but nccl.h was not found; pass -DNCCL_INCLUDE_DIR=... or -DNCCL_ROOT=...")
+  endif()
+  if(NOT NCCL_LIBRARY)
+    message(FATAL_ERROR "USE_NCCL=ON but libnccl was not found; pass -DNCCL_LIBRARY=... or -DNCCL_ROOT=...")
+  endif()
+  message(STATUS "NCCL: ${NCCL_LIBRARY} (headers ${NCCL_INCLUDE_DIR})")
+  # A venv-provided libnccl.so.2 has no .so dev symlink, so the runtime needs an
+  # RPATH pointing at the directory the library was found in.
+  get_filename_component(NCCL_LIBRARY_DIR "${NCCL_LIBRARY}" DIRECTORY)
+  set(CMAKE_BUILD_RPATH "${NCCL_LIBRARY_DIR}")
+  set(CMAKE_INSTALL_RPATH "${NCCL_LIBRARY_DIR}")
 endif()
 
 # -- Platform Detection ------------------------------------------------------
@@ -98,6 +137,8 @@ set(BLT_CORE_SOURCES
   csrc/core/decode_select.c
   csrc/core/flops.c
   csrc/core/device_info.c
+  csrc/core/distributed.c
+  csrc/train_dist.c
 )
 
 # CUDA sources (only when USE_CUDA is ON)
@@ -125,6 +166,12 @@ target_compile_options(blt_core PRIVATE -O2)
 
 if(USE_CUDA)
   target_link_libraries(blt_core PRIVATE CUDA::cudart CUDA::cublas)
+endif()
+
+if(USE_NCCL)
+  target_compile_definitions(blt_core PUBLIC BLT_WITH_NCCL)
+  target_include_directories(blt_core PRIVATE ${NCCL_INCLUDE_DIR})
+  target_link_libraries(blt_core PRIVATE ${NCCL_LIBRARY})
 endif()
 
 # ============================================================================

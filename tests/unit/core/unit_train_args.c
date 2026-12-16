@@ -40,5 +40,22 @@ int run_train_args_lifetime_tests(void) {
     TEST_ASSERT(a.save_best_path != NULL);
     TEST_ASSERT(strcmp(a.save_best_path, "/kaggle/working/run/checkpoints/best.fblt") == 0);
 
+    // Distributed flags: explicit values must survive parsing unchanged. This
+    // exercises the sentinel -> value path without a real rendezvous.
+    char *dargv[] = {"train_blt_d", "--corpus",       "x", "--backend",        "cuda",         "--world-size",
+                     "2",           "--rank",         "1", "--dist-init-file", "/tmp/nccl.id", "--dist-timeout",
+                     "12.5",        "--local-device", "0", "--dump-grads",     "/tmp/g.bin",   "--allow-world-change",
+                     NULL};
+    args_t d = parse_args(18, dargv);
+    scrub_stack();
+
+    TEST_ASSERT(d.world_size == 2);
+    TEST_ASSERT(d.rank == 1);
+    TEST_ASSERT(d.dist_init_file != NULL && strcmp(d.dist_init_file, "/tmp/nccl.id") == 0);
+    TEST_ASSERT(d.dist_timeout == 12.5);
+    TEST_ASSERT(d.local_device == 0);
+    TEST_ASSERT(d.dump_grads != NULL && strcmp(d.dump_grads, "/tmp/g.bin") == 0);
+    TEST_ASSERT(d.allow_world_change == 1);
+
     return 1;
 }

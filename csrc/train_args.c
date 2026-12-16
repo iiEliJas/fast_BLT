@@ -71,6 +71,21 @@ static void usage(void) {
                     "  --peak-tflops F         peak TFLOP/s for MFU; wins over the device table\n"
                     "  --peak-bandwidth F      peak HBM GB/s for MBU; wins over the device table\n"
                     "\n"
+                    "distributed (data-parallel, one process per GPU; world-size 1 is the normal\n"
+                    "single-process path and makes every collective a no-op):\n"
+                    "  --world-size N          number of processes; absent means $WORLD_SIZE, else 1\n"
+                    "                          (an internal sentinel of -1 marks the flag as not given)\n"
+                    "  --rank N                this process's rank in [0, world-size); absent means\n"
+                    "                          $RANK, else 0\n"
+                    "  --dist-init-file PATH   file-based rendezvous; rank 0 publishes the NCCL id and\n"
+                    "                          the other ranks poll it; required when world-size > 1\n"
+                    "  --dist-timeout SEC      rendezvous wait in seconds (default 300)\n"
+                    "  --local-device N        cudaSetDevice(N) before NCCL init (default -1: leave\n"
+                    "                          CUDA_VISIBLE_DEVICES-driven selection alone)\n"
+                    "  --dump-grads PATH       write the post-reduction gradient tensors (raw f32,\n"
+                    "                          visitor order) to PATH at the first step, then continue\n"
+                    "  --allow-world-change    resume a checkpoint whose recorded world_size differs\n"
+                    "\n"
                     "entropy patching:\n"
                     "  --entropy-patches       enable entropy-LM patcher segmentation\n"
                     "  --entropy-threshold F   patch split entropy in nats (default 3.0)\n"
@@ -240,7 +255,14 @@ args_t parse_args(int argc, char **argv) {
                 .peak_bandwidth = 0.0f,
                 .doc_boundaries = "off",
                 .corpus_manifest = NULL,
-                .manifest_split = "train"};
+                .manifest_split = "train",
+                .world_size = -1,
+                .rank = -1,
+                .dist_init_file = NULL,
+                .dist_timeout = 300.0,
+                .local_device = -1,
+                .dump_grads = NULL,
+                .allow_world_change = 0};
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--corpus") && i + 1 < argc) a.corpus_path = argv[++i];
@@ -394,6 +416,13 @@ args_t parse_args(int argc, char **argv) {
         } else if (!strcmp(argv[i], "--bf16")) a.mixed_dtype = BLT_DTYPE_BF16;
         else if (!strcmp(argv[i], "--fp8")) a.mixed_dtype = BLT_DTYPE_FP8_E4M3;
         else if (!strcmp(argv[i], "--flash-attn")) a.flash_attn = 1;
+        else if (!strcmp(argv[i], "--world-size") && i + 1 < argc) a.world_size = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--rank") && i + 1 < argc) a.rank = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--dist-init-file") && i + 1 < argc) a.dist_init_file = argv[++i];
+        else if (!strcmp(argv[i], "--dist-timeout") && i + 1 < argc) a.dist_timeout = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--local-device") && i + 1 < argc) a.local_device = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--dump-grads") && i + 1 < argc) a.dump_grads = argv[++i];
+        else if (!strcmp(argv[i], "--allow-world-change")) a.allow_world_change = 1;
         else {
             usage();
         }
@@ -406,6 +435,31 @@ args_t parse_args(int argc, char **argv) {
         fprintf(stderr, "train_blt_d: unknown --doc-boundaries '%s' (expected off, mask or sentinel)\n",
                 a.doc_boundaries);
         usage();
+    }
+
+    // Distributed topology: an explicit --world-size/--rank wins; the -1
+    // sentinel means the flag was absent, so fall back to WORLD_SIZE/RANK and
+    // then to the single-process defaults. The environment route lets a
+    // torchrun-style launcher set the topology without editing every argv.
+    if (a.world_size < 0) {
+        const char *env = getenv("WORLD_SIZE");
+        a.world_size = (env != NULL && env[0] != '\0') ? atoi(env) : 1;
+    }
+    if (a.rank < 0) {
+        const char *env = getenv("RANK");
+        a.rank = (env != NULL && env[0] != '\0') ? atoi(env) : 0;
+    }
+    if (a.world_size < 1) BLT_FATAL("train_blt_d: --world-size must be >= 1 (got %d)", a.world_size);
+    if (a.rank < 0 || a.rank >= a.world_size)
+        BLT_FATAL("train_blt_d: --rank %d is outside [0, %d) for world-size %d", a.rank, a.world_size, a.world_size);
+    if (a.world_size > 1) {
+        // The transport is NCCL, which only exists in the CUDA build. Rejecting
+        // this here names the mismatch before any arena or rendezvous work.
+        if (!a.use_cuda)
+            BLT_FATAL("train_blt_d: --world-size %d requires --backend cuda (the NCCL transport is CUDA-only)",
+                      a.world_size);
+        if (a.dist_init_file == NULL || a.dist_init_file[0] == '\0')
+            BLT_FATAL("train_blt_d: --world-size %d requires --dist-init-file PATH", a.world_size);
     }
 
     // --deterministic guardrails

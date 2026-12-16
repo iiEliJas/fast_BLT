@@ -81,6 +81,17 @@ class TrainConfig:
     fp8: bool = False
     flash_attn: bool = False
 
+    # Distributed data-parallel (one process per GPU). world_size/rank default
+    # to the single-process values; the C binary also reads WORLD_SIZE/RANK when
+    # the flag is absent. dist_init_file is the file rendezvous path.
+    world_size: int = 1
+    rank: int = 0
+    dist_init_file: typing.Optional[str] = None
+    dist_timeout: float = 300.0
+    local_device: int = -1
+    dump_grads: typing.Optional[str] = None
+    allow_world_change: bool = False
+
     embed: int = 64
     hidden: int = 128
     layers: int = 2

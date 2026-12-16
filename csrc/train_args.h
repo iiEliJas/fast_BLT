@@ -121,6 +121,20 @@ typedef struct {
     char doc_boundaries[16];     // off|mask|sentinel
     const char *corpus_manifest; // manifest with per-document offsets
     char manifest_split[32];     // manifest index to use (default "train")
+
+    // Distributed data-parallel training. world_size and rank default to -1 to
+    // mark "flag absent"; parse_args then reads WORLD_SIZE/RANK and finally
+    // falls back to 1/0, so an explicit flag always wins over the environment.
+    // dist_init_file is the file-based rendezvous path and is required when
+    // world_size > 1. local_device is passed to cudaSetDevice before NCCL init
+    // (-1 leaves CUDA_VISIBLE_DEVICES-driven selection alone).
+    int world_size;
+    int rank;
+    const char *dist_init_file;
+    double dist_timeout;
+    int local_device;
+    const char *dump_grads;
+    int allow_world_change;
 } args_t;
 
 // Parse command-line arguments into args_t with default values.
