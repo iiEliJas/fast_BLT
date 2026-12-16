@@ -605,7 +605,19 @@ def main():
     if args_src.is_file():
         text = args_src.read_text(errors="ignore")
         fixed = "static char save_dir_paths" in text
-        log(f"[src] train_args.c {args_src.stat().st_size} B, save-dir-static={fixed}")
+        has_dist = "--world-size" in text
+        log(
+            f"[src] train_args.c {args_src.stat().st_size} B, "
+            f"save-dir-static={fixed}, distributed={has_dist}"
+        )
+        # A dataset version upload can race kernel creation, leaving the
+        # previous snapshot mounted (it has no distributed flags). Fail before
+        # the ten-minute CUDA build instead of when the binary rejects argv.
+        if dist_world() > 1 and not has_dist:
+            raise SystemExit(
+                "[src] snapshot has no --world-size support: the kernel mounted a stale "
+                "dataset version; wait for the dataset version to settle and push again"
+            )
     build()
     log(f"[dist] world_size={dist_world()}")
     if MODE == "calibrate":
