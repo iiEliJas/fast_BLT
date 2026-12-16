@@ -25,9 +25,10 @@ CONFIG = "configs/train/simplewiki_30m.yaml"
 # Set to "train" for the long sessions.
 MODE = "train"
 
-# Total optimizer steps for the whole run; this is also the cosine horizon, so
-# it must not change after the first real session.
-GLOBAL_STEPS = 500000
+# Cosine horizon in optimizer steps across the whole run. Extending it mid-run
+# moves where the cosine sits at the resume step: epoch 2 extends 500000 to
+# 750000, which resumes at ~33% of peak lr (1.63e-5) and anneals to 5e-6.
+GLOBAL_STEPS = 750000
 CALIB_STEPS = 200
 
 # NvidiaTeslaT4 is two T4s. One rank per GPU when the build links NCCL; without
@@ -41,18 +42,20 @@ WINDOW_BYTES = 512
 
 # A checkpoint records the world_size that wrote it and resuming under a
 # different one is fatal, because tokens/step and the cosine horizon move.
-# Set True for the first session after switching an existing run to two ranks.
-ALLOW_WORLD_CHANGE = False
+# The epoch-1 checkpoint predates the field, so the switch does not need it;
+# the flag stays True while the run is being switched to two ranks.
+ALLOW_WORLD_CHANGE = True
 
-# T4 calibration: 1488 B/s, 335 ms/step at 30.9M params, 5.28 B/patch.
-# One epoch is 499,674 windows. This constant bounds a single session; the
-# cosine horizon stays GLOBAL_STEPS, so a short session stops early without
-# moving the schedule. Anything at or above the remaining steps is clamped at
-# the horizon, which is what the final session relies on.
-STEPS_PER_SESSION = 40000
+# World-2 T4 calibration: 378.4 ms/step at 30.9M params (E013). 84000 steps is
+# 8.83 h of training; with the ~10 min build, restore and end eval a session
+# bills under 9.5 h, fitting the 10.5 h left in the current quota week (reset
+# 2026-12-19). One epoch is 499,674 windows, i.e. 249,837 world-2 steps;
+# GLOBAL_STEPS 750000 completes epoch 2 in three sessions (84000+84000+82000).
+STEPS_PER_SESSION = 84000
 
-# 9 h of training; with the build and the restore a session bills about 9.5
-# GPU-hours, so three sessions a week is 28.5 h of the 30 h quota.
+# Wall-clock safety timeout for the trainer; sessions normally end earlier at
+# STEPS_PER_SESSION. The 12-19 December quota window shows the T4x2 session
+# bills per wall hour, not per GPU.
 TRAIN_SECONDS = 32400
 SYNC_SECONDS = 3600
 HF_REPO = "iiEliJas/fBLT"
@@ -503,6 +506,7 @@ def run_calibration():
         raise SystemExit(f"calibration produced no B/s report at world_size=1 (exit {code1})")
     log(f"[calib] world1: {rate1:.0f} B/s, {ms1:.1f} ms/step")
     chosen = rate1
+    chosen_world = 1
     if world > 1:
         rate2, ms2, code2 = results[world]
         if rate2 is None:
@@ -517,13 +521,17 @@ def run_calibration():
                 f"per-rank {ms2:.1f} ms/step"
             )
             chosen = rate2
+            chosen_world = world
     rate = chosen
-    per_session_steps = int(rate * TRAIN_SECONDS / WINDOW_BYTES)
-    total_steps = int(rate * 59.4 * 3600 / WINDOW_BYTES)
+    # A step consumes grad_accum * world_size windows (calibration uses
+    # grad_accum 1), and rate is aggregate bytes per wall second across ranks.
+    steps_per_sec = rate / (chosen_world * WINDOW_BYTES)
+    per_session_steps = int(steps_per_sec * TRAIN_SECONDS)
+    total_steps = int(steps_per_sec * 59.4 * 3600)
     shutil.rmtree(CALIB, ignore_errors=True)
     log(
         f"[calib] {rate:.0f} B/s -> set STEPS_PER_SESSION={per_session_steps}; "
-        f"{total_steps} steps fit in 59.4 GPU-hours, so GLOBAL_STEPS={total_steps}"
+        f"{total_steps} steps fit in 59.4 wall-hours, so GLOBAL_STEPS={total_steps}"
     )
 
 
