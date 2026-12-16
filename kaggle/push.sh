@@ -63,6 +63,9 @@ if [ "$UPLOAD_DATASET" = 1 ] || [ "$DATASET_EXISTS" = 0 ]; then
     fi
   done
   echo "dataset $REF ready"
+  # A kernel pushed in the same second as the version flips to ready can link
+  # the previous version and mount the old source snapshot; let it settle.
+  sleep 30
 fi
 
 rm -rf "$KERNEL"
