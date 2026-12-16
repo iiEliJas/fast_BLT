@@ -392,6 +392,10 @@ def launch_trainer(argv, world, log_dir=None, timeout=None):
     log_dir.mkdir(parents=True, exist_ok=True)
     init = RUN / "nccl.id"
     if world > 1:
+        # The trainer publishes the unique id before it creates any save
+        # directory, and calibration does not pass save_dir, so RUN may not
+        # exist yet on the calibration path.
+        init.parent.mkdir(parents=True, exist_ok=True)
         init.unlink(missing_ok=True)
     procs = []
     relays = []
