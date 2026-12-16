@@ -31,7 +31,7 @@ full workflow, see [docs/RESEARCH_GUIDE.md](docs/RESEARCH_GUIDE.md).
 |---|------|------|--------|
 | 1 | Gradient accumulation / batch > 1 | Training | Done (PR #66) |
 | 2 | BF16 mixed-precision training | Training | Done (`--dtype bf16`, encoder/global/decoder) |
-| 3 | Multi-GPU data parallel | Training | Partial (NCCL DDP + equivalence; optimizer sharding pending) |
+| 3 | Multi-GPU data parallel | Training | Partial (NCCL DDP verified, 1.77× on 2×T4; optimizer sharding pending) |
 | 4 | Evaluation harness (BPB + CORE tasks) | Evaluation | Partial (BPB tool + `fblt-eval`, PR #93; CORE tasks pending) |
 | 5 | MuonAdamW and optimizer parameter groups | Training | Open |
 | 6 | Compute-optimal scaling dial | Training | Open |
@@ -227,7 +227,7 @@ optimizer state, or checkpoint compatibility.
 
 ## 3. Multi-GPU data parallel
 
-- **Status:** Implemented (NCCL data parallel, one process per GPU); optimizer-state sharding and 2×T4 scaling numbers pending
+- **Status:** Implemented (NCCL data parallel, one process per GPU; 1.77× on 2×T4 per E013); optimizer-state sharding pending
 - **Area:** Training
 - **Depends on:** 1 (gradient accumulation), 5 (optimizer parameter groups for sharding)
 
@@ -272,8 +272,12 @@ Design notes are in `MULTI_GPU.md`.
 - [x] Rank 0's evaluation uses the global model (the averaged weights are identical on all ranks).
 - [x] A failed rank terminates the job: rendezvous timeout, all-reduced monitor abort, and the
       Kaggle launcher kills the peer when one rank exits nonzero.
-- [ ] 2×T4 run with `world_size=2` shows a loss curve comparable to a single-GPU run with double
-      `--grad-accum`. Pending a calibration session.
+- [x] 2×T4 calibration: world 2 runs at 1.77× wall-clock (334.2 -> 378.4 ms/step,
+      1532 -> 2707 B/s; per-rank 1353 B/s) with comparable 200-step eval (causal BPB 4.8147 vs
+      4.8216, masked acc 0.099 both). Step-level equivalence to world-1/grad-accum-2 is
+      byte-identical (`--dump-grads`). See [E013](docs/experiments/E013_multi_gpu_calibration.md).
+- [ ] Matched-token loss curve over a longer run (world 1 grad-accum 2 vs world 2 grad-accum 1)
+      is not yet measured; E013 compared two 200-step runs that differ in windows per step.
 
 ### Remaining
 
