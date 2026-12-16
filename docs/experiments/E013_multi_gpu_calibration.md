@@ -69,11 +69,12 @@ The per-rank compute is unchanged, so the step time is `334 ms + collective`. Th
 collective is ~44 ms for 123.46 MB, not the ~13–15 ms estimated before the session. At 0.885
 effective per-rank throughput the speedup is 1.77x rather than ~1.9x.
 
-The per-rank throughput (`1353 B/s` vs `1532 B/s`) shows that, if a T4×2 session is billed as
-two GPU-hours per wall hour, one quota hour buys ~11.7% fewer tokens with two ranks than with
-one. The tradeoff is wall-clock: a fixed step budget finishes in ~56% of the time. On a
-wall-clock-capped 12 h session, two ranks therefore fit ~1.77x the steps, while on a strict
-per-GPU-hour budget one rank is slightly more token-efficient.
+The per-rank throughput drops from `1532 B/s` to `1353 B/s`, but Kaggle counts the
+T4×2 session per wall hour, not per GPU. In the 12–19 December quota window the three world-1
+sessions of E012 (with hourly saves between 2026-12-12 23:42 and 2026-12-14 01:57) account for
+about 20 h of wall time, and `kaggle quota` reports 19.5 h used. So the speedup is also a quota
+gain: two ranks deliver ~1.77x tokens per quota hour, while the per-rank GPU throughput is the
+only figure that drops (~11.7%).
 
 The loss and eval differences are consistent with the training difference: at step 200 the
 world-2 run has consumed twice the windows and processed a different batch order, so the
@@ -90,6 +91,8 @@ equivalence at the step level.
 - No NCCL environment tuning was applied; the 44 ms collective may improve with topology or
   buffer configuration.
 - The loss comparison is confounded by the doubled batch composition per step.
+- The quota-billing basis (per wall hour, not per GPU) is inferred from one quota window and
+  the session timestamp history, not from official Kaggle documentation.
 
 ## 8. Conclusion
 
@@ -104,5 +107,5 @@ larger-than-estimated all-reduce cost is the main gap from ideal scaling.
   all-reduce, and consider overlapping the reduction with the backward pass.
 - Re-measure at 4+ ranks and with a matched-token loss comparison before changing any training
   defaults.
-- Decide whether future quota-limited runs should prefer two ranks (faster wall clock) or one
-  rank (more tokens per GPU-hour).
+- Future quota-limited runs should use two ranks where the run admits it: the 1.77x wall-clock
+  gain is also a 1.77x gain in tokens per quota hour (see Interpretation).
