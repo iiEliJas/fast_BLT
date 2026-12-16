@@ -52,6 +52,3 @@ logs/
 
 # macOS
 .DS_Store
-
-# Kaggle runner secrets (holds hf_token.txt)
-kaggle/secret/
