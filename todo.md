@@ -31,7 +31,7 @@ full workflow, see [docs/RESEARCH_GUIDE.md](docs/RESEARCH_GUIDE.md).
 |---|------|------|--------|
 | 1 | Gradient accumulation / batch > 1 | Training | Done (PR #66) |
 | 2 | BF16 mixed-precision training | Training | Done (`--dtype bf16`, encoder/global/decoder) |
-| 3 | Multi-GPU data parallel | Training | Design draft |
+| 3 | Multi-GPU data parallel | Training | Partial (NCCL DDP + equivalence; optimizer sharding pending) |
 | 4 | Evaluation harness (BPB + CORE tasks) | Evaluation | Partial (BPB tool + `fblt-eval`, PR #93; CORE tasks pending) |
 | 5 | MuonAdamW and optimizer parameter groups | Training | Open |
 | 6 | Compute-optimal scaling dial | Training | Open |
@@ -227,135 +227,69 @@ optimizer state, or checkpoint compatibility.
 
 ## 3. Multi-GPU data parallel
 
-- **Status:** Design draft in `MULTI_GPU.md`
+- **Status:** Implemented (NCCL data parallel, one process per GPU); optimizer-state sharding and 2×T4 scaling numbers pending
 - **Area:** Training
-- **Depends on:** 1 (gradient accumulation), 5 (optimizer parameter groups)
+- **Depends on:** 1 (gradient accumulation), 5 (optimizer parameter groups for sharding)
 
 ### Why
 
-fBLT is single-GPU and single-process. `MULTI_GPU.md` describes a data-parallel design, but
-there is no NCCL/MPI layer, no rank/world-size flags, and no distributed checkpoint or eval
-handling. Scaling beyond one device needs all of those.
+fBLT was single-GPU and single-process. Scaling beyond one device needed a transport, rank and
+world-size flags, data sharding, and rank-aware checkpoint and eval handling.
 
 Prior art: nanochat runs DDP with `torchrun`, performs gradient all-reduce, and shards
 optimizer state across ranks in `MuonAdamW` (`nanochat/optim.py`).
 
 ### Current state
 
-- `MULTI_GPU.md` documents the design and the current single-GPU limits.
-- `csrc/train_blt_d.c` has no rank or world-size fields.
-- `csrc/core/` has no `distributed.*`.
-- `CMakeLists.txt` has no NCCL option.
-- Checkpoint saves and evaluation are unconditional; there is no rank guard.
+Design notes are in `MULTI_GPU.md`.
 
-### Implementation
-
-1. Add a CMake option:
-
-   ```cmake
-   option(USE_NCCL "Enable NCCL multi-GPU support" OFF)
-   if(USE_NCCL)
-     find_library(NCCL_LIBRARY nccl REQUIRED)
-     find_path(NCCL_INCLUDE_DIR nccl.h REQUIRED)
-     target_compile_definitions(blt_core PRIVATE BLT_WITH_NCCL)
-     target_link_libraries(blt_core PRIVATE ${NCCL_LIBRARY})
-     target_include_directories(blt_core PRIVATE ${NCCL_INCLUDE_DIR})
-   endif()
-   ```
-
-   Gate to Linux + CUDA. Keep single-GPU builds working with stubs.
-
-2. Add `csrc/core/distributed.h` / `.c`:
-
-   ```c
-   int  blt_dist_init(int rank, int world_size, const char *master_addr, int master_port);
-   void blt_dist_finalize(void);
-   int  blt_dist_rank(void);
-   int  blt_dist_world_size(void);
-   void blt_dist_allreduce_sum(float *buf, size_t n, int backend);
-   void blt_dist_broadcast(float *buf, size_t n, int root, int backend);
-   void blt_dist_barrier(void);
-   ```
-
-3. Add flags and environment support:
-
-   ```text
-   --world-size N
-   --rank R
-   --master-addr IP
-   --master-port P
-   --local-rank R
-   ```
-
-   Also accept `RANK`, `WORLD_SIZE`, `MASTER_ADDR`, `MASTER_PORT`, and `LOCAL_RANK` so a
-   `torchrun`-style launcher works. Explicit flags win.
-
-4. Initialize before the CUDA arena/model and select the device with `cudaSetDevice`.
-
-5. Initialize the model consistently across ranks. Either use the same seed everywhere or
-   initialize on rank 0 and broadcast every tensor once at startup. The broadcast is safer if
-   any init path becomes rank-dependent.
-
-6. Shard data:
-
-   ```c
-   const size_t global_index = (step * a.grad_accum + j) * a.world_size + (size_t)a.rank;
-   const size_t w = train_window_index(global_index, num_windows, a.seed);
-   ```
-
-   The effective batch is `world_size * grad_accum` windows per optimizer step.
-
-7. All-reduce gradients after accumulation and before clipping:
-
-   - Walk `blt_model_visit_param_pairs` and call `ncclAllReduce` with `ncclFloat`, `ncclSum`,
-     and the active stream.
-   - Scale by `1.0 / world_size`, or use `ncclAvg` if the NCCL version supports it.
-   - Fatal if a gradient is not on CUDA. A CPU multi-process backend is a separate item.
-
-8. Logging and evaluation:
-
-   - All-reduce the scalar loss, or print local loss per rank and the global average on rank 0.
-   - Rank 0 runs held-out evaluation and monitoring. Other ranks wait at a barrier.
-   - Optionally shard evaluation windows by rank and all-reduce the CE sum later.
-
-9. Checkpointing:
-
-   - Rank 0 writes weights and optimizer state; other ranks wait at a barrier.
-   - All ranks load from shared storage, or rank 0 loads and broadcasts.
-   - Periodic and best-checkpoint paths must be identical across ranks.
-
-10. Optimizer state sharding (advanced):
-
-    - The first milestone replicates the full optimizer on every rank.
-    - A second milestone shards optimizer state across ranks with reduce-scatter/all-gather,
-      following the approach in nanochat's `MuonAdamW`.
-    - This depends on the grouped optimizer in item 5 and should not block basic DDP.
+- `csrc/core/distributed.{h,c}`: NCCL communicator, file rendezvous, all-reduce (f32/f64),
+  barrier, self-test. Compiles to no-ops without `BLT_WITH_NCCL`; `world_size == 1` makes no
+  NCCL, CUDA, or file call.
+- `csrc/train_dist.{h,c}`: gradient plan built from `blt_model_visit_param_pairs` (95 tensors,
+  123,463,680 B at the 30M config) and the per-tensor all-reduce; `blt_dist_sample_index` for
+  sharding.
+- `CMakeLists.txt`: `USE_NCCL` option (requires `USE_CUDA`), `nccl`/`libnccl.so.2` discovery,
+  `BUILD_RPATH`.
+- `csrc/train_args.{h,c}` + `args_t`: `--world-size/--rank` (fall back to `WORLD_SIZE`/`RANK`),
+  `--dist-init-file`, `--dist-timeout`, `--local-device`, `--dump-grads`, `--allow-world-change`.
+- `csrc/train_blt_d.c`: `data_step = (step*grad_accum + micro)*world + rank`; all-reduce before
+  `blt_grad_clip_norm`; mean scaled by `1/world`; rank-0 guards for logs, saves, eval, monitor,
+  `[BEST]`, `RESULT`; barriers bracket rank-0 blocks; monitor abort all-reduced.
+- Checkpoint metadata records `world_size`; resume across a change is fatal unless
+  `--allow-world-change`.
+- `scripts/dist_check.sh`: world-1/grad-accum-2 vs world-2/grad-accum-1 gradient dumps.
 
 ### Acceptance
 
-- `--world-size 1` with `USE_NCCL=ON` is bit-identical to the single-GPU trainer.
-- A 2-GPU run with `world_size=2, grad_accum=1` consumes twice the data per step and produces
-  a loss curve comparable to a single-GPU run with `grad_accum=2`.
-- Gradients after all-reduce match a CPU reference average in a unit test.
-- Only rank 0 writes checkpoints/logs; no interleaved or corrupt files.
-- Rank 0's evaluation uses the global model.
-- A failed rank terminates the job instead of hanging indefinitely.
+- [x] `--world-size 1` with `USE_NCCL=ON` is bit-identical to the single-GPU trainer (same loss
+      log and no rendezvous file; `scripts/dist_check.sh`).
+- [x] Gradients after all-reduce match the single-process average: `--dump-grads` outputs are
+      byte-identical for world 1 `grad-accum 2` vs world 2 `grad-accum 1`
+      (`scripts/dist_check.sh`); a float fallback (< 1e-6 relative Frobenius) remains for
+      reduction orders that differ in the bits.
+- [x] Only rank 0 writes checkpoints/logs; barriers around each rank-0 block.
+- [x] Rank 0's evaluation uses the global model (the averaged weights are identical on all ranks).
+- [x] A failed rank terminates the job: rendezvous timeout, all-reduced monitor abort, and the
+      Kaggle launcher kills the peer when one rank exits nonzero.
+- [ ] 2×T4 run with `world_size=2` shows a loss curve comparable to a single-GPU run with double
+      `--grad-accum`. Pending a calibration session.
 
-### Tests and docs
+### Remaining
 
-- Compile-check the NCCL path in CI even when no multi-GPU runner is available.
-- Add a single-process NCCL test (`world_size=1`) that is a no-op.
-- Add a 2-rank manual validation script under `scripts/`.
-- Update `MULTI_GPU.md` from design to implementation notes, including launch commands.
-- Document the effective batch formula and shared-filesystem requirement.
+- Single dense-span collective instead of 95 per-tensor all-reduces (M2 optimization).
+- Optimizer-state sharding (reduce-scatter/all-gather, nanochat `MuonAdamW` approach); depends
+  on item 5.
+- Multi-node launch; rendezvous is a shared file today.
 
 ### Risks
 
-- NCCL is unavailable on CPU-only and Windows machines. The build must remain clean without it.
-- A rank that exits early can leave the others blocked. Add timeouts and clear errors.
-- Each rank holds a full model, gradients, optimizer state, and scratch.
-- A wrong data-index formula makes ranks train on the same windows.
-- Concurrent checkpoint writes corrupt files. Enforce rank-0 writes and barriers.
+- NCCL is unavailable on CPU-only and Windows machines; builds without `-DUSE_NCCL=ON` keep
+  working through no-op stubs.
+- Each rank holds a full model, gradients, optimizer state, and scratch arena.
+- A wrong data-index formula makes ranks train on the same windows; covered by
+  `tests/unit/core/test_dist.c`.
+- Concurrent checkpoint writes corrupt files; rank-0-only is enforced by construction.
 - Do not promise bit-identical runs across different world sizes or topologies.
 
 ---

@@ -9,6 +9,8 @@ DATASET="$ROOT/build/kaggle-dataset"
 KERNEL="$ROOT/build/kaggle-kernel"
 REF="$KAGGLE_USERNAME/fblt-simplewiki"
 KERNEL_REF="$KAGGLE_USERNAME/fblt-30m-train"
+# NvidiaTeslaT4 is two T4 GPUs, and the kernel launches one rank per GPU.
+ACCELERATOR="${KAGGLE_ACCELERATOR:-NvidiaTeslaT4}"
 
 UPLOAD_DATASET=0
 NO_RUN=0
@@ -69,10 +71,10 @@ cp kaggle/kernel/train.py kaggle/kernel/kernel-metadata.json "$KERNEL/"
 sed -i "s/__KAGGLE_USER__/${KAGGLE_USERNAME}/" "$KERNEL/kernel-metadata.json"
 
 if [ "$NO_RUN" = 1 ]; then
-  kaggle kernels push -p "$KERNEL" --accelerator NvidiaTeslaT4 --no-run
+  kaggle kernels push -p "$KERNEL" --accelerator "$ACCELERATOR" --no-run
 else
   # 12 h is the batch ceiling. KAGGLE_TIMEOUT lets a short calibration run
   # request less, which the scheduler can fit into a smaller slot.
-  kaggle kernels push -p "$KERNEL" --accelerator NvidiaTeslaT4 -t "${KAGGLE_TIMEOUT:-43200}"
+  kaggle kernels push -p "$KERNEL" --accelerator "$ACCELERATOR" -t "${KAGGLE_TIMEOUT:-43200}"
   kaggle kernels status "$KERNEL_REF"
 fi
